@@ -8,7 +8,7 @@ import '../../services/notification_api.dart';
 
 import '../chat/chat_bot_screen.dart';
 import '../dispatch/dispatch_screen.dart';
-import '../jobwork/JobWorkScreen.dart';
+import '../jobwork/job_work_screen.dart';
 import '../planning/planning_screen.dart';
 import '../purchase_orders/purchase_order_screen.dart';
 import '../ready_items/ready_stock_screen.dart';
@@ -16,38 +16,24 @@ import 'notification_screen.dart';
 
 import '../../widgets/dashboard/dashboard_appbar.dart';
 import '../../widgets/dashboard/side_profile_drawer.dart';
-import '../../widgets/dashboard/action_required.dart';
-import '../../widgets/dashboard/quick_module_grid.dart';
-import '../../widgets/dashboard/summary_section.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
   @override
-  State<DashboardScreen> createState() =>
-      _DashboardScreenState();
+  State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState
-    extends State<DashboardScreen> {
-
-  //--------------------------------------------------
-  // USER INFO
-  //--------------------------------------------------
-
-  String vendorCode = "";
-  String partyName = "";
-  String gstNo = "";
-  String contactPerson = "";
-  String mobile = "";
-  String email = "";
+class _DashboardScreenState extends State<DashboardScreen> {
+  String vendorCode = '';
+  String partyName = '';
+  String gstNo = '';
+  String contactPerson = '';
+  String mobile = '';
+  String email = '';
 
   int vendorId = 0;
   int unreadNotificationCount = 0;
-
-  //--------------------------------------------------
-  // DASHBOARD COUNTS
-  //--------------------------------------------------
 
   int assigned = 0;
   int accepted = 0;
@@ -69,10 +55,12 @@ class _DashboardScreenState
   int completedPurchase = 0;
 
   bool isLoading = true;
+  bool isRefreshing = false;
 
-  //--------------------------------------------------
-  // INIT
-  //--------------------------------------------------
+  static const Color _ink = Color(0xFF172B4D);
+  static const Color _muted = Color(0xFF718096);
+  static const Color _page = Color(0xFFF4F7FB);
+  static const Color _blue = Color(0xFF246BCE);
 
   @override
   void initState() {
@@ -81,130 +69,124 @@ class _DashboardScreenState
   }
 
   Future<void> loadNotificationCount() async {
-  unreadNotificationCount =
-      await NotificationApi.getUnreadCount(
-    vendorCode,
-  );
+    try {
+      final count = await NotificationApi.getUnreadCount();
 
-  if (mounted) {
-    setState(() {});
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        unreadNotificationCount = count;
+      });
+    } catch (_) {}
   }
-}
-
-  //--------------------------------------------------
-  // LOAD USER
-  //--------------------------------------------------
 
   Future<void> loadUserData() async {
+    if (!mounted) {
+      return;
+    }
 
-    final user = await AuthService.getUser();
+    setState(() {
+      if (vendorCode.isNotEmpty) {
+        isRefreshing = true;
+      } else {
+        isLoading = true;
+      }
+    });
 
-    vendorId = user["vendorid"] ?? 0;
-    vendorCode = user["partycode"] ?? "";
-    partyName = user["company_name"] ?? "";
-    gstNo = user["gst_no"] ?? "";
-    contactPerson = user["contact_person"] ?? "";
-    mobile = user["mobileno"] ?? "";
-    email = user["email"] ?? "";
+    try {
+      final user = await AuthService.getUser();
 
-    await loadDashboard();
-    await loadNotificationCount();
+      vendorId = int.tryParse('${user['vendorid'] ?? 0}') ?? 0;
+      vendorCode = user['partycode']?.toString() ?? '';
+      partyName = user['company_name']?.toString() ?? '';
+      gstNo = user['gst_no']?.toString() ?? '';
+      contactPerson = user['contact_person']?.toString() ?? '';
+      mobile = user['mobileno']?.toString() ?? '';
+      email = user['email']?.toString() ?? '';
 
-    if (mounted) {
-      setState(() {
-        isLoading = false;
-      });
+      await Future.wait([
+        loadDashboard(),
+        loadNotificationCount(),
+      ]);
+    } catch (e) {
+      if (mounted) {
+        Get.snackbar(
+          'Dashboard',
+          'Unable to refresh dashboard. Please try again.',
+          snackPosition: SnackPosition.BOTTOM,
+          margin: const EdgeInsets.all(12),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+          isRefreshing = false;
+        });
+      }
     }
   }
 
-  //--------------------------------------------------
-  // LOAD DASHBOARD
-  //--------------------------------------------------
-
   Future<void> loadDashboard() async {
+    final data = await DashboardService.getDashboard(vendorCode);
 
-    final data =
-        await DashboardService.getDashboard(
-      vendorCode,
-    );
-
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
 
     setState(() {
+      assigned = data['assigned'] ?? 0;
+      accepted = data['accepted'] ?? 0;
+      inProcess = data['in_process'] ?? 0;
+      partialCompleted = data['partial_completed'] ?? 0;
+      completed = data['completed'] ?? 0;
 
-      assigned =
-          data["assigned"] ?? 0;
+      planning = data['planning'] ?? 0;
+      purchase = data['purchase'] ?? 0;
+      readyStock = data['ready_stock'] ?? 0;
+      dispatch = data['dispatch'] ?? 0;
+      payment = data['payment'] ?? 0;
 
-      accepted =
-          data["accepted"] ?? 0;
+      todayTask = data['today_task'] ?? 0;
+      todayDispatch = data['today_delivery'] ?? 0;
 
-      inProcess =
-          data["in_process"] ?? 0;
-
-      partialCompleted =
-          data["partial_completed"] ?? 0;
-
-      completed =
-          data["completed"] ?? 0;
-
-      planning =
-          data["planning"] ?? 0;
-
-      purchase =
-          data["purchase"] ?? 0;
-
-      readyStock =
-          data["ready_stock"] ?? 0;
-
-      dispatch =
-          data["dispatch"] ?? 0;
-
-      payment =
-          data["payment"] ?? 0;
-
-      todayTask =
-          data["today_task"] ?? 0;
-
-      todayDispatch =
-          data["today_delivery"] ?? 0;
-
-      newPurchase =
-          data["new_purchase"] ?? 0;
-
-      pendingPurchase =
-          data["pending_purchase"] ?? 0;
-
-      completedPurchase =
-          data["completed_purchase"] ?? 0;
+      newPurchase = data['new_purchase'] ?? 0;
+      pendingPurchase = data['pending_purchase'] ?? 0;
+      completedPurchase = data['completed_purchase'] ?? 0;
     });
+  }
+
+  Future<void> _open(Widget page) async {
+    await Get.to(() => page);
+
+    if (mounted) {
+      await loadUserData();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-
     if (isLoading) {
       return const Scaffold(
+        backgroundColor: _page,
         body: Center(
-          child: CircularProgressIndicator(),
+          child: CircularProgressIndicator(strokeWidth: 2.5),
         ),
       );
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xffF4F7FC),
-
+      backgroundColor: _page,
       appBar: DashboardAppBar(
         companyName: partyName,
         notificationCount: unreadNotificationCount,
         onNotificationTap: () async {
-          await Get.to(
-            () => const NotificationScreen(),
-          );
-
+          await Get.to(() => const NotificationScreen());
           await loadNotificationCount();
         },
       ),
-
       drawer: SideProfileDrawer(
         companyName: partyName,
         vendorCode: vendorCode,
@@ -213,166 +195,583 @@ class _DashboardScreenState
         mobile: mobile,
         email: email,
       ),
-
       floatingActionButton: FloatingActionButton(
+        heroTag: 'vendorDashboardChat',
+        mini: false,
+        elevation: 3,
         backgroundColor: const Color(0xFF25D366),
+        onPressed: () => Get.to(
+          () => ChatBotScreen(vendorId: vendorId),
+        ),
         child: const FaIcon(
           FontAwesomeIcons.whatsapp,
           color: Colors.white,
+          size: 25,
         ),
-        onPressed: () {
-          Get.to(
-            () => ChatBotScreen(
-              vendorId: vendorId,
-            ),
-          );
-        },
       ),
-
-      floatingActionButtonLocation:
-          FloatingActionButtonLocation.endFloat,
-
       body: RefreshIndicator(
         onRefresh: loadUserData,
-
-        child: SingleChildScrollView(
+        color: _blue,
+        child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 88),
+          children: [
+            _welcomeCard(),
+            const SizedBox(height: 14),
 
+            _sectionHeading(
+              'Action required',
+              'Pending work at a glance',
+            ),
+            const SizedBox(height: 8),
+            _actionGrid(),
+
+            const SizedBox(height: 18),
+
+            _sectionHeading(
+              'Quick access',
+              'Open a module',
+            ),
+            const SizedBox(height: 8),
+            _moduleGrid(),
+
+            const SizedBox(height: 18),
+
+            _sectionHeading(
+              'Work overview',
+              'Your latest work summary',
+            ),
+            const SizedBox(height: 8),
+
+            _summaryPanel(
+              title: 'Job Work',
+              icon: Icons.precision_manufacturing_outlined,
+              color: const Color(0xFF3478D4),
+              values: [
+                _Metric('Assigned', assigned),
+                _Metric('Accepted', accepted),
+                _Metric('In Process', inProcess),
+                _Metric('Completed', completed),
+              ],
+              onTap: () => _open(const JobWorkScreen()),
+            ),
+
+            const SizedBox(height: 9),
+
+            _summaryPanel(
+              title: 'Purchase Orders',
+              icon: Icons.shopping_bag_outlined,
+              color: const Color(0xFF6557C8),
+              values: [
+                _Metric('New', newPurchase),
+                _Metric('Pending', pendingPurchase),
+                _Metric('Completed', completedPurchase),
+              ],
+              onTap: () => _open(const PurchaseOrderScreen()),
+            ),
+
+            const SizedBox(height: 9),
+
+            _summaryPanel(
+              title: 'Dispatch & Stock',
+              icon: Icons.local_shipping_outlined,
+              color: const Color(0xFF178B72),
+              values: [
+                _Metric('Ready Stock', readyStock),
+                _Metric('Dispatch', dispatch),
+                _Metric("Today's Dispatch", todayDispatch),
+              ],
+              onTap: () => _open(const DispatchScreen()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _welcomeCard() {
+    final name = partyName.trim().isEmpty
+        ? 'Vendor'
+        : partyName.trim();
+
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFF1D5EAE),
+            Color(0xFF3989DF),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: _blue.withValues(alpha: 0.16),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 43,
+            height: 43,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.17),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(
+              Icons.business_rounded,
+              color: Colors.white,
+              size: 23,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'WELCOME BACK',
+                  style: TextStyle(
+                    color: Color(0xFFDCEBFF),
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.1,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Vendor Code: ${vendorCode.isEmpty ? '-' : vendorCode}',
+                  style: const TextStyle(
+                    color: Color(0xFFE5F0FF),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (isRefreshing)
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionHeading(String title, String subtitle) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
           child: Column(
-            crossAxisAlignment:
-                CrossAxisAlignment.start,
-
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-
-              ActionRequiredSection(
-                planningCount: planning,
-                jobWorkCount: assigned,
-                readyStockCount: readyStock,
-                dispatchCount: dispatch,
+              Text(
+                title,
+                style: const TextStyle(
+                  color: _ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-
-              const QuickModuleGrid(),
-
-              const SizedBox(height: 20),
-               SummarySection(
-                title: "Job Work Summary",
-                icon: Icons.engineering,
-                color: Colors.blue,
-                items: [
-                  SummaryItem(
-                    title: "Assigned",
-                    value: assigned,
-                    icon: Icons.assignment,
-                    color: Colors.blue,
-                  ),
-                  SummaryItem(
-                    title: "Accepted",
-                    value: accepted,
-                    icon: Icons.check_circle,
-                    color: Colors.green,
-                  ),
-                  SummaryItem(
-                    title: "In Process",
-                    value: inProcess,
-                    icon: Icons.sync,
-                    color: Colors.orange,
-                  ),
-                  SummaryItem(
-                    title: "Completed",
-                    value: completed,
-                    icon: Icons.task_alt,
-                    color: Colors.teal,
-                  ),
-                ],
-                onViewAll: () => Get.to(() => const JobWorkScreen()),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: _muted,
+                  fontSize: 10.5,
+                ),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
-              SummarySection(
-                title: "Planning Summary",
-                icon: Icons.calendar_month,
-                color: Colors.deepPurple,
-                items: [
-                  SummaryItem(
-                    title: "Planning",
-                    value: planning,
-                    icon: Icons.event_note,
-                    color: Colors.deepPurple,
-                  ),
-                ],
-                onViewAll: () => Get.to(() => const PlanningScreen()),
+  Widget _actionGrid() {
+    final items = [
+      _DashboardItem(
+        'Planning',
+        planning,
+        Icons.calendar_month_outlined,
+        const Color(0xFF6755C8),
+        () => _open(const PlanningScreen()),
+      ),
+      _DashboardItem(
+        'Job Work',
+        assigned,
+        Icons.assignment_outlined,
+        const Color(0xFF2878CE),
+        () => _open(const JobWorkScreen()),
+      ),
+      _DashboardItem(
+        'Ready Stock',
+        readyStock,
+        Icons.inventory_2_outlined,
+        const Color(0xFF16866D),
+        () => _open(const ReadyStockScreen()),
+      ),
+      _DashboardItem(
+        'Dispatch',
+        dispatch,
+        Icons.local_shipping_outlined,
+        const Color(0xFFE16B45),
+        () => _open(const DispatchScreen()),
+      ),
+    ];
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: items.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: 9,
+        mainAxisSpacing: 9,
+        mainAxisExtent: 76,
+      ),
+      itemBuilder: (context, index) => _actionTile(items[index]),
+    );
+  }
+
+  Widget _actionTile(_DashboardItem item) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(13),
+      child: InkWell(
+        onTap: item.onTap,
+        borderRadius: BorderRadius.circular(13),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 11,
+            vertical: 9,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: const Color(0xFFE8EDF4),
+            ),
+          ),
+          child: Row(
+            children: [
+              _iconBox(item.icon, item.color, size: 38),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: _ink,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${item.count} pending',
+                      style: TextStyle(
+                        color: item.color,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-
-              SummarySection(
-                title: "Purchase Orders",
-                icon: Icons.shopping_cart,
-                color: Colors.indigo,
-                items: [
-                  SummaryItem(
-                    title: "New",
-                    value: newPurchase,
-                    icon: Icons.fiber_new,
-                    color: Colors.blue,
-                  ),
-                  SummaryItem(
-                    title: "Pending",
-                    value: pendingPurchase,
-                    icon: Icons.pending_actions,
-                    color: Colors.orange,
-                  ),
-                  SummaryItem(
-                    title: "Completed",
-                    value: completedPurchase,
-                    icon: Icons.check_circle,
-                    color: Colors.green,
-                  ),
-                ],
-                onViewAll: () =>
-                    Get.to(() => const PurchaseOrderScreen()),
+              const Icon(
+                Icons.chevron_right,
+                size: 17,
+                color: _muted,
               ),
-
-              SummarySection(
-                title: "Ready Stock",
-                icon: Icons.inventory_2,
-                color: Colors.green,
-                items: [
-                  SummaryItem(
-                    title: "Ready Items",
-                    value: readyStock,
-                    icon: Icons.inventory,
-                    color: Colors.green,
-                  ),
-                ],
-                onViewAll: () =>
-                    Get.to(() => const ReadyStockScreen()),
-              ),
-
-              SummarySection(
-                title: "Dispatch Summary",
-                icon: Icons.local_shipping,
-                color: Colors.red,
-                items: [
-                  SummaryItem(
-                    title: "Dispatch",
-                    value: dispatch,
-                    icon: Icons.local_shipping,
-                    color: Colors.red,
-                  ),
-                  SummaryItem(
-                    title: "Today's Dispatch",
-                    value: todayDispatch,
-                    icon: Icons.today,
-                    color: Colors.deepOrange,
-                  ),
-                ],
-                onViewAll: () =>
-                    Get.to(() => const DispatchScreen()),
-              ),
-
-              const SizedBox(height: 30),
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _moduleGrid() {
+    final items = [
+      _ModuleItem(
+        'Job Work',
+        Icons.precision_manufacturing_outlined,
+        const Color(0xFF2878CE),
+        () => _open(const JobWorkScreen()),
+      ),
+      _ModuleItem(
+        'Planning',
+        Icons.calendar_month_outlined,
+        const Color(0xFF6755C8),
+        () => _open(const PlanningScreen()),
+      ),
+      _ModuleItem(
+        'Purchase Orders',
+        Icons.shopping_bag_outlined,
+        const Color(0xFF5267B8),
+        () => _open(const PurchaseOrderScreen()),
+      ),
+      _ModuleItem(
+        'Ready Items',
+        Icons.inventory_2_outlined,
+        const Color(0xFF16866D),
+        () => _open(const ReadyStockScreen()),
+      ),
+      _ModuleItem(
+        'Dispatch',
+        Icons.local_shipping_outlined,
+        const Color(0xFFE16B45),
+        () => _open(const DispatchScreen()),
+      ),
+    ];
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: items.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 4,
+        crossAxisSpacing: 7,
+        mainAxisSpacing: 8,
+        mainAxisExtent: 76,
+      ),
+      itemBuilder: (context, index) {
+        final item = items[index];
+
+        return Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            onTap: item.onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 3,
+                vertical: 8,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFFE8EDF4),
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    item.icon,
+                    size: 22,
+                    color: item.color,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    item.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _ink,
+                      fontSize: 9,
+                      height: 1.1,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _summaryPanel({
+    required String title,
+    required IconData icon,
+    required Color color,
+    required List<_Metric> values,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(13),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(13),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: const Color(0xFFE8EDF4),
+            ),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 17, color: color),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        color: _ink,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const Text(
+                    'View all',
+                    style: TextStyle(
+                      color: _blue,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: _blue,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 11),
+              Row(
+                children: List.generate(values.length, (index) {
+                  final metric = values[index];
+
+                  return Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        border: index == 0
+                            ? null
+                            : const Border(
+                                left: BorderSide(
+                                  color: Color(0xFFEAEFF5),
+                                ),
+                              ),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            '${metric.value}',
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            metric.title,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: _muted,
+                              fontSize: 9,
+                              height: 1.1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _iconBox(
+    IconData icon,
+    Color color, {
+    double size = 40,
+  }) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Icon(
+        icon,
+        color: color,
+        size: 21,
+      ),
+    );
+  }
+}
+
+class _DashboardItem {
+  final String title;
+  final int count;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _DashboardItem(
+    this.title,
+    this.count,
+    this.icon,
+    this.color,
+    this.onTap,
+  );
+}
+
+class _ModuleItem {
+  final String title;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _ModuleItem(
+    this.title,
+    this.icon,
+    this.color,
+    this.onTap,
+  );
+}
+
+class _Metric {
+  final String title;
+  final int value;
+
+  const _Metric(this.title, this.value);
 }

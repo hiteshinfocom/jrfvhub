@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:pretty_qr_code/pretty_qr_code.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'web_dashboard_screen.dart';
 
@@ -13,257 +12,333 @@ class WebPairScreen extends StatefulWidget {
   const WebPairScreen({super.key});
 
   @override
-  State<WebPairScreen> createState() =>
-      _WebPairScreenState();
+  State<WebPairScreen> createState() => _WebPairScreenState();
 }
 
-class _WebPairScreenState
-    extends State<WebPairScreen> {
+class _WebPairScreenState extends State<WebPairScreen> {
+  static const String apiUrl =
+      'https://dcr.jupiterrollforming.com/api/public';
 
-  String qrToken = "";
+  String qrToken = '';
+  String message = 'Generating secure QR code...';
+
   bool loading = true;
-  String errorMessage = "";
+  bool checking = false;
 
-  Timer? pairTimer;
+  Timer? pollTimer;
 
   @override
   void initState() {
     super.initState();
+    generateQr();
+  }
 
-    loadQrToken();
+  Map<String, dynamic> _decodeResponse(String body) {
+    if (body.trim().isEmpty) {
+      throw Exception('Server returned an empty response.');
+    }
 
-    pairTimer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) {
-        if (qrToken.isNotEmpty) {
-          checkStatus();
-        }
-      },
-    );
-}
+    final decoded = jsonDecode(body);
 
-@override
-void dispose() {
-  pairTimer?.cancel();
-  super.dispose();
-}
+    if (decoded is! Map<String, dynamic>) {
+      throw Exception('Invalid server response.');
+    }
 
-  Future<void> loadQrToken() async {
+    return decoded;
+  }
+
+  Future<void> generateQr() async {
+    pollTimer?.cancel();
+
+    if (!mounted) return;
+
+    setState(() {
+      loading = true;
+      qrToken = '';
+      message = 'Generating secure QR code...';
+    });
+
     try {
+      final response = await http
+          .post(
+            Uri.parse('$apiUrl/web/qr/generate'),
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 20));
 
-      final response = await http.get(
-        Uri.parse(
-          "https://dcr.jupiterrollforming.com/project2/api/generate_qr.php",
-        ),
-      );
+      final result = _decodeResponse(response.body);
 
-      debugPrint(
-        "API RESPONSE => ${response.body}",
-      );
-
-      final data =
-          jsonDecode(response.body);
-
-      if (data["status"] == true) {
-
-        qrToken = data["token"];
-
-        debugPrint(
-          "QR TOKEN => $qrToken",
+      if (response.statusCode != 200 ||
+          result['success'] != true) {
+        throw Exception(
+          result['message']?.toString() ??
+              'QR generation failed. HTTP ${response.statusCode}',
         );
-
-        setState(() {
-          loading = false;
-        });
-
-      } else {
-
-        setState(() {
-          loading = false;
-          errorMessage =
-              "Invalid API Response";
-        });
       }
 
-    } catch (e) {
+      final data = result['data'];
 
-      debugPrint("ERROR => $e");
+      if (data is! Map<String, dynamic>) {
+        throw Exception('QR data not received from server.');
+      }
+
+      final token = data['token']?.toString() ?? '';
+
+      if (token.isEmpty) {
+        throw Exception('QR token not received.');
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        qrToken = token;
+        loading = false;
+        message = 'Open JRF VHub Mobile App and scan this QR.';
+      });
+
+      pollTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => checkStatus(),
+      );
+    } catch (e) {
+      if (!mounted) return;
 
       setState(() {
         loading = false;
-        errorMessage = e.toString();
+        message = e.toString().replaceFirst('Exception: ', '');
       });
     }
   }
 
   Future<void> checkStatus() async {
+    if (checking || qrToken.isEmpty || !mounted) return;
 
-  try {
+    checking = true;
 
-    final response = await http.get(
-      Uri.parse(
-        "https://dcr.jupiterrollforming.com/project2/api/check_pair_status.php?token=$qrToken",
+    try {
+      final uri = Uri.parse(
+        '$apiUrl/web/qr/status',
+      ).replace(
+        queryParameters: {'token': qrToken},
+      );
+
+      final response = await http
+          .get(
+            uri,
+            headers: {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 15));
+
+      final result = _decodeResponse(response.body);
+
+      if (response.statusCode != 200 ||
+          result['success'] != true) {
+        debugPrint('QR STATUS: ${response.body}');
+        return;
+      }
+
+      final data = result['data'];
+
+      if (data is! Map<String, dynamic>) return;
+
+      final status = data['status']?.toString() ?? '';
+
+      if (status == 'pending') {
+        if (mounted) {
+          setState(() {
+            message = 'Waiting for mobile approval...';
+          });
+        }
+      } else if (status == 'expired') {
+        pollTimer?.cancel();
+
+        if (mounted) {
+          setState(() {
+            message = 'QR expired. Generating a new QR...';
+          });
+        }
+
+        await generateQr();
+        return;
+      } else if (status == 'paired') {
+        final sessionToken =
+            data['session_token']?.toString() ?? '';
+
+        if (sessionToken.isEmpty) {
+          debugPrint('Paired response did not contain session token.');
+          return;
+        }
+
+        pollTimer?.cancel();
+
+        await completeLogin(data, sessionToken);
+      } else if (status == 'completed') {
+        pollTimer?.cancel();
+
+        if (mounted) {
+          setState(() {
+            qrToken = '';
+            message = 'QR already used. Please generate a new QR.';
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('QR STATUS ERROR: $e');
+    } finally {
+      checking = false;
+    }
+  }
+
+  Future<void> completeLogin(
+    Map<String, dynamic> data,
+    String sessionToken,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+
+    await prefs.setString('token', sessionToken);
+    await prefs.setBool('logged_in', true);
+
+    await prefs.setString(
+      'vendorid',
+      data['vendorid']?.toString() ?? '',
+    );
+
+    await prefs.setString(
+      'partyid',
+      data['partyid']?.toString() ?? '',
+    );
+
+    await prefs.setString(
+      'partycode',
+      data['partycode']?.toString() ?? '',
+    );
+
+    await prefs.setString(
+      'username',
+      data['username']?.toString() ?? '',
+    );
+
+    await prefs.setString(
+      'company_name',
+      data['company_name']?.toString() ?? '',
+    );
+
+    if (!mounted) return;
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const WebDashboardScreen(),
       ),
     );
-
-    debugPrint(
-      "CHECK STATUS => ${response.body}",
-    );
-
-    final data =
-        jsonDecode(response.body);
-
-    if (data["status"] == "paired") {
-
-  final prefs =
-      await SharedPreferences.getInstance();
-
-  await prefs.setBool(
-    "logged_in",
-    true,
-  );
-
-  await prefs.setInt(
-    "vendorid",
-    int.tryParse(
-      data["vendorid"].toString(),
-    ) ?? 0,
-  );
-
-  await prefs.setString(
-    "partycode",
-    data["partycode"] ?? "",
-  );
-
-  pairTimer?.cancel();
-
-  Get.offAll(
-    () => const WebDashboardScreen(),
-  );
-}
-
-  } catch (e) {
-
-    debugPrint(
-      "CHECK ERROR => $e",
-    );
   }
-}
+
+  @override
+  void dispose() {
+    pollTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
-
-      backgroundColor:
-          const Color(0xfff4f7fc),
-
+      backgroundColor: const Color(0xFFF4F6FA),
       body: Center(
-
-        child: Container(
-
-          width: 500,
-
-          padding:
-              const EdgeInsets.all(30),
-
-          decoration: BoxDecoration(
-
-            color: Colors.white,
-
-            borderRadius:
-                BorderRadius.circular(20),
-
-            boxShadow: const [
-              BoxShadow(
-                color: Colors.black12,
-                blurRadius: 10,
-              ),
-            ],
-          ),
-
-          child: Column(
-
-            mainAxisSize:
-                MainAxisSize.min,
-
-            children: [
-
-              const Icon(
-                Icons.qr_code_2,
-                size: 120,
-                color: Colors.indigo,
-              ),
-
-              const SizedBox(height: 20),
-
-              const Text(
-                "Link Device",
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight:
-                      FontWeight.bold,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Container(
+            width: 430,
+            constraints: const BoxConstraints(maxWidth: 430),
+            padding: const EdgeInsets.all(35),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.07),
+                  blurRadius: 25,
+                  offset: const Offset(0, 8),
                 ),
-              ),
-
-              const SizedBox(height: 10),
-
-              const Text(
-                "Open JRFVHub Mobile App and scan QR code",
-                textAlign:
-                    TextAlign.center,
-              ),
-
-              const SizedBox(height: 25),
-
-              if (loading)
-
-                const CircularProgressIndicator()
-
-              else if (qrToken.isNotEmpty)
-
-              Column(
-                children: [
-
-                  Container(
-                    padding: const EdgeInsets.all(15),
-
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius:
-                          BorderRadius.circular(12),
-
-                      border: Border.all(
-                        color: Colors.grey.shade300,
-                      ),
-                    ),
-
-                    child: PrettyQrView.data(
-                      data: qrToken,
-                    ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.business,
+                  size: 48,
+                  color: Color(0xFF1769AA),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'JRF VHub',
+                  style: TextStyle(
+                    fontSize: 27,
+                    fontWeight: FontWeight.bold,
                   ),
-
-                  const SizedBox(height: 20),
-
-                  SelectableText(
-                    qrToken,
-                    textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Secure Web Login',
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: Colors.grey,
                   ),
-                ],
-              )
-
-              else
-
+                ),
+                const SizedBox(height: 28),
+                Container(
+                  width: 250,
+                  height: 250,
+                  padding: const EdgeInsets.all(15),
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: const Color(0xFFE5EAF0),
+                    ),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Center(
+                    child: loading
+                        ? const CircularProgressIndicator()
+                        : qrToken.isNotEmpty
+                            ? PrettyQrView.data(data: qrToken)
+                            : const Icon(
+                                Icons.qr_code,
+                                size: 100,
+                                color: Colors.grey,
+                              ),
+                  ),
+                ),
+                const SizedBox(height: 24),
                 Text(
-                  errorMessage.isEmpty
-                      ? "Unable to load QR"
-                      : errorMessage,
-                  style:
-                      const TextStyle(
-                    color: Colors.red,
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-            ],
+                const SizedBox(height: 12),
+                const Text(
+                  '1. Open JRF VHub on your mobile.\n'
+                  '2. Select Scan Web QR.\n'
+                  '3. Scan the QR displayed above.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    height: 1.8,
+                    color: Colors.black54,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                TextButton.icon(
+                  onPressed: loading ? null : generateQr,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Refresh QR Code'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

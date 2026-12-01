@@ -1,25 +1,35 @@
 import 'api_service.dart';
+import '../core/api_endpoints.dart';
 
 class DashboardService {
-
   DashboardService._();
 
-  static Future<Map<String,dynamic>>
-  getDashboard(String vendorCode) async {
+  static Future<Map<String, dynamic>> getDashboard(
+    String vendorCode,
+  ) async {
+    try {
+      print('Dashboard vendorCode: [$vendorCode]');
 
-    final response = await ApiService.get(
-      "dashboard.php?partycode=$vendorCode",
-    );
+      final response = await ApiService.get(
+        ApiEndpoints.dashboard,
+        queryParameters: {
+          'partycode': vendorCode,
+        },
+      );
 
-    print(response);
+      print('Dashboard Response: $response');
 
-    if(response != null &&
-        response["success"] == true){
+      if (response is Map &&
+          response["success"] == true) {
+        return Map<String, dynamic>.from(
+          response["data"] ?? {},
+        );
+      }
 
-      return response["data"];
+      return {};
+    } catch (e) {
+      print('Dashboard Error: $e');
+      return {};
     }
-
-    return {};
   }
-
 }

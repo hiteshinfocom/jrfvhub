@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../screens/jobwork/JobWorkScreen.dart';
+import '../../screens/jobwork/job_work_screen.dart';
 import '../../screens/planning/planning_screen.dart';
 import '../../screens/purchase_orders/purchase_order_screen.dart';
 import '../../screens/ready_items/ready_stock_screen.dart';

@@ -1,5 +1,7 @@
 import 'dart:math';
-
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:in_app_update/in_app_update.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -46,35 +48,61 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
+
   // ================= START APP =================
 
   Future<void> startApp() async {
+  await Future.delayed(
+    const Duration(seconds: 2),
+  );
 
-    await Future.delayed(
-      const Duration(seconds: 4),
-    );
+  await checkForUpdate();
 
-    SharedPreferences prefs =
-        await SharedPreferences.getInstance();
+  await Future.delayed(
+    const Duration(seconds: 2),
+  );
 
-    bool isLogin =
+  if (!mounted) return;
+
+  // Flutter Web: Always open QR Login
+  if (kIsWeb) {
+    Get.offAllNamed(Routes.webPair);
+    return;
+  }
+
+  // Android / iOS: Existing login flow unchanged
+  final prefs = await SharedPreferences.getInstance();
+
+  final bool isLogin =
       prefs.getBool("logged_in") ?? false;
 
-    if (!mounted) return;
+  if (!mounted) return;
 
-    if (isLogin) {
-
-      Get.offAllNamed(
-        Routes.dashboard,
-      );
-
-    } else {
-
-      Get.offAllNamed(
-        Routes.login,
-      );
-    }
+  if (isLogin) {
+    Get.offAllNamed(Routes.dashboard);
+  } else {
+    Get.offAllNamed(Routes.login);
   }
+}
+
+Future<void> checkForUpdate() async {
+  if (kIsWeb) return; // Web પર update check નહીં
+  
+  if (!Platform.isAndroid) return;
+
+  try {
+    final AppUpdateInfo info =
+        await InAppUpdate.checkForUpdate();
+
+    if (info.updateAvailability ==
+            UpdateAvailability.updateAvailable &&
+        info.immediateUpdateAllowed) {
+      await InAppUpdate.performImmediateUpdate();
+    }
+  } catch (e) {
+    debugPrint("Update Error: $e");
+  }
+}
 
   @override
   Widget build(BuildContext context) {

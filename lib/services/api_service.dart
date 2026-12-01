@@ -1,134 +1,90 @@
-import 'dart:convert';
-
-import 'package:http/http.dart' as http;
-
-import '../config/server_config.dart';
+import 'package:dio/dio.dart';
+import 'package:jrfvhub/core/api_client.dart';
 
 class ApiService {
+  ApiService._();
 
-  // ================= GET API =================
+  static final ApiClient _client = ApiClient();
+
+  // ==========================================================
+  // GET
+  // ==========================================================
 
   static Future<dynamic> get(
-    String endpoint,
-  ) async {
+    String endpoint, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    final response = await _client.get(
+      endpoint,
+      queryParameters: queryParameters,
+    );
 
-    try {
-
-      final response = await http.get(
-
-        Uri.parse(
-          "${ServerConfig.baseUrl}/$endpoint",
-        ),
-
-        headers: {
-
-          "Accept": "application/json",
-
-        },
-
-      ).timeout(
-
-        Duration(
-          seconds: ServerConfig.timeout,
-        ),
-
-      );
-
-      print("GET URL : ${ServerConfig.baseUrl}/$endpoint");
-      print("GET RESPONSE : ${response.body}");
-
-      return _handleResponse(response);
-
-    } catch (e) {
-
-      print("GET ERROR : $e");
-
-      return {
-
-        "status": false,
-        "message": e.toString(),
-
-      };
-    }
+    return response.data;
   }
 
-  // ================= POST API =================
+  // ==========================================================
+  // POST
+  // ==========================================================
 
   static Future<dynamic> post(
-
     String endpoint,
     Map<String, dynamic> data,
-
   ) async {
+    final response = await _client.post(
+      endpoint,
+      data: data,
+    );
 
-    try {
-
-      final url = Uri.parse(
-        "${ServerConfig.baseUrl}/$endpoint",
-      );
-
-      print("POST URL : $url");
-      print("POST DATA : $data");
-
-      final response = await http.post(
-
-        url,
-
-        headers: {
-
-          "Accept": "application/json",
-
-        },
-
-        // FORM DATA
-        body: data,
-
-      ).timeout(
-
-        Duration(
-          seconds: ServerConfig.timeout,
-        ),
-
-      );
-
-      print("STATUS CODE : ${response.statusCode}");
-      print("RESPONSE : ${response.body}");
-
-      return _handleResponse(response);
-
-    } catch (e) {
-
-      print("POST ERROR : $e");
-
-      return {
-
-        "status": false,
-        "message": e.toString(),
-
-      };
-    }
+    return response.data;
   }
 
-  // ================= HANDLE RESPONSE =================
+  // ==========================================================
+  // PUT
+  // ==========================================================
 
-  static dynamic _handleResponse(
-    http.Response response,
-  ) {
+  static Future<dynamic> put(
+    String endpoint,
+    Map<String, dynamic> data,
+  ) async {
+    final response = await _client.put(
+      endpoint,
+      data: data,
+    );
 
-    try {
+    return response.data;
+  }
 
-      return jsonDecode(response.body);
+  // ==========================================================
+  // DELETE
+  // ==========================================================
 
-    } catch (e) {
+  static Future<dynamic> delete(
+    String endpoint, {
+    dynamic data,
+  }) async {
+    final response = await _client.delete(
+      endpoint,
+      data: data,
+    );
 
-      print("JSON ERROR : $e");
+    return response.data;
+  }
 
-      return {
+  // ==========================================================
+  // DOWNLOAD
+  // ==========================================================
 
-        "status": false,
-        "message": "Invalid Response",
+  static Future<dynamic> download(
+    String url,
+    String savePath, {
+    ProgressCallback? onReceiveProgress,
+  }) async {
+    final response = await _client.download(
+      url,
+      savePath,
+      onReceiveProgress: onReceiveProgress,
+    );
 
-      };
-    }
+    return response.data;
   }
 }

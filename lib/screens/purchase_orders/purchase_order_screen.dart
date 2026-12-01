@@ -1,8 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+
+import 'package:dio/dio.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 import '../../services/po_service.dart';
 import '../../services/auth_service.dart';
-import '../dashboard/pdf_viewer_screen.dart';
 
 class PurchaseOrderScreen extends StatefulWidget {
 
@@ -132,6 +137,89 @@ setState(() {
 applyFilters();
   }
 
+  Future<void> openDrawingPdf({
+  required String pdfUrl,
+  required String drawingNo,
+}) async {
+  if (pdfUrl.isEmpty) {
+    Get.snackbar("Error", "PDF not available");
+    return;
+  }
+
+  debugPrint("PDF URL => $pdfUrl");
+
+  Get.dialog(
+    const Center(child: CircularProgressIndicator()),
+    barrierDismissible: false,
+  );
+
+  try {
+    final dir = await getTemporaryDirectory();
+    final filePath = "${dir.path}/$drawingNo.pdf";
+
+    final response = await Dio().download(
+      pdfUrl,
+      filePath,
+      options: Options(
+        responseType: ResponseType.bytes,
+        followRedirects: true,
+        validateStatus: (status) => true,
+      ),
+    );
+
+    debugPrint("HTTP Status : ${response.statusCode}");
+    debugPrint("Saved Path : $filePath");
+
+    final file = File(filePath);
+
+    debugPrint("Exists : ${await file.exists()}");
+
+    if (await file.exists()) {
+      debugPrint("Size : ${await file.length()}");
+    }
+
+    if (Get.isDialogOpen ?? false) {
+      Get.back();
+    }
+
+    final result = await OpenFilex.open(filePath);
+
+    debugPrint(
+      "Open Result : ${result.type}  ${result.message}",
+    );
+
+    if (result.type != ResultType.done) {
+      Get.snackbar(
+        "Error",
+        result.message,
+      );
+    }
+  } on DioException catch (e) {
+    if (Get.isDialogOpen ?? false) {
+      Get.back();
+    }
+
+    debugPrint("STATUS : ${e.response?.statusCode}");
+    debugPrint("BODY : ${e.response?.data}");
+
+    Get.snackbar(
+      "Download Failed",
+      e.toString(),
+    );
+  } catch (e) {
+    if (Get.isDialogOpen ?? false) {
+      Get.back();
+    }
+
+    debugPrint(e.toString());
+
+    Get.snackbar(
+      "Error",
+      e.toString(),
+    );
+  }
+}
+
   // ================= SEARCH FILTER =================
 
   void searchPO(String value) {
@@ -166,652 +254,633 @@ applyFilters();
 
   @override
   Widget build(BuildContext context) {
-    
+    const navy = Color(0xff1E40AF);
+    const blue = Color(0xff2563EB);
 
     return Scaffold(
-  backgroundColor: const Color(0xfff5f7fb),
-
-  appBar: AppBar(
-    elevation: 0,
-    centerTitle: true,
-    flexibleSpace: Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Color(0xff2563EB),
-            Color(0xff1E40AF),
+      backgroundColor: const Color(0xffF4F7FC),
+      appBar: AppBar(
+        elevation: 0,
+        centerTitle: false,
+        foregroundColor: Colors.white,
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "Purchase Orders",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            Text(
+              "Track order status and production",
+              style: TextStyle(fontSize: 11, color: Colors.white70),
+            ),
+          ],
+        ),
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [blue, navy],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
+        actions: [
+          IconButton(
+            tooltip: "Refresh",
+            onPressed: isLoading ? null : fetchPurchaseData,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildPoOverview(),
+            _buildPoSearch(),
+            _buildPoStatusFilters(),
+            Expanded(
+              child: isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: blue),
+                    )
+                  : filteredList.isEmpty
+                      ? _buildPoEmptyState()
+                      : RefreshIndicator(
+                          onRefresh: fetchPurchaseData,
+                          color: blue,
+                          child: ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 18),
+                            itemCount: filteredList.length,
+                            itemBuilder: (context, index) {
+                              final item = filteredList[index];
+                              return _buildPurchaseOrderCard(item);
+                            },
+                          ),
+                        ),
+            ),
           ],
         ),
       ),
-    ),
-    title: const Text(
-      "Purchase Order Status",
-      style: TextStyle(
-        fontWeight: FontWeight.bold,
-        color: Colors.white,
+    );
+  }
+
+  Widget _buildPoOverview() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+      padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xff2563EB), Color(0xff1D4ED8)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xff2563EB).withValues(alpha: .18),
+            blurRadius: 16,
+            offset: const Offset(0, 7),
+          ),
+        ],
       ),
-    ),
-  ),
-
-  body: Column(
-    children: [
-
-      // SUMMARY CARD
-      Container(
-  margin: const EdgeInsets.all(12),
-  padding: const EdgeInsets.all(16),
-  decoration: BoxDecoration(
-    gradient: const LinearGradient(
-      colors: [
-        Color(0xff2563EB),
-        Color(0xff3B82F6),
-      ],
-    ),
-    borderRadius: BorderRadius.circular(18),
-  ),
-  child: Column(
-    children: [
-
-      Row(
+      child: Column(
         children: [
+          Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: .16),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.receipt_long_rounded,
+                  color: Colors.white,
+                  size: 23,
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "Purchase Order Overview",
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      "Your order activity",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    "${filteredList.length}",
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 27,
+                      height: 1,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  const Text(
+                    "Showing",
+                    style: TextStyle(color: Colors.white70, fontSize: 10),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 15),
+          Row(
+            children: [
+              _poMetric("Assigned", assignedCount, "assigned"),
+              _poMetric("Accepted", acceptedCount, "accepted"),
+              _poMetric("Process", processCount, "in process"),
+              _poMetric("Completed", completedCount, "completed"),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
-          const CircleAvatar(
-            radius: 28,
-            backgroundColor: Colors.white24,
-            child: Icon(
-              Icons.precision_manufacturing,
-              color: Colors.white,
-              size: 30,
+  Widget _poMetric(String label, int count, String status) {
+    final active = selectedStatus.toLowerCase() == status.toLowerCase();
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () {
+          setState(() => selectedStatus = active ? "All" : status);
+          applyFilters();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 3),
+          decoration: BoxDecoration(
+            color: active ? Colors.white.withValues(alpha: .22) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            children: [
+              Text(
+                "$count",
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 9.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPoSearch() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 1, 12, 8),
+      child: TextField(
+        controller: searchController,
+        onChanged: searchPO,
+        style: const TextStyle(fontSize: 13),
+        decoration: InputDecoration(
+          hintText: "Search PO no, item, drawing...",
+          hintStyle: TextStyle(color: Colors.blueGrey.shade300, fontSize: 12),
+          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          suffixIcon: searchController.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: "Clear search",
+                  onPressed: () {
+                    searchController.clear();
+                    applyFilters();
+                    setState(() {});
+                  },
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(13),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(13),
+            borderSide: BorderSide(color: const Color(0xffE4EAF3)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(13),
+            borderSide: const BorderSide(color: Color(0xff93B4F8)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPoStatusFilters() {
+    const filters = [
+      ("All", "All"),
+      ("Assigned", "assigned"),
+      ("Accepted", "accepted"),
+      ("In Process", "in process"),
+      ("Partial", "partially completed"),
+      ("Completed", "completed"),
+    ];
+
+    return SizedBox(
+      height: 43,
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        scrollDirection: Axis.horizontal,
+        itemCount: filters.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 7),
+        itemBuilder: (context, index) {
+          final label = filters[index].$1;
+          final value = filters[index].$2;
+          final selected = selectedStatus.toLowerCase() == value.toLowerCase();
+          final color = value == "All" ? const Color(0xff2563EB) : statusColor(value);
+          return ChoiceChip(
+            label: Text(label),
+            selected: selected,
+            onSelected: (_) {
+              setState(() => selectedStatus = value);
+              applyFilters();
+            },
+            showCheckmark: false,
+            labelStyle: TextStyle(
+              color: selected ? Colors.white : const Color(0xff526176),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+            selectedColor: color,
+            backgroundColor: Colors.white,
+            side: BorderSide(
+              color: selected ? color : const Color(0xffE4EAF3),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 0),
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildPoEmptyState() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 75),
+        Icon(Icons.inbox_rounded, size: 58, color: Colors.blueGrey.shade200),
+        const SizedBox(height: 12),
+        const Center(
+          child: Text(
+            "No Purchase Orders Found",
+            style: TextStyle(
+              color: Color(0xff334155),
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
             ),
           ),
+        ),
+        const SizedBox(height: 5),
+        Center(
+          child: Text(
+            "Try changing the search or status filter",
+            style: TextStyle(color: Colors.blueGrey.shade400, fontSize: 11),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Center(
+          child: TextButton.icon(
+            onPressed: () {
+              searchController.clear();
+              setState(() => selectedStatus = "All");
+              applyFilters();
+            },
+            icon: const Icon(Icons.filter_alt_off_rounded, size: 17),
+            label: const Text("Clear Filters"),
+          ),
+        ),
+      ],
+    );
+  }
 
-          const SizedBox(width: 15),
+  Widget _buildPurchaseOrderCard(dynamic item) {
+    final status = (item["status"] ?? "Unknown").toString();
+    final color = statusColor(status);
+    final issueQty = double.tryParse("${item["issue_qty"] ?? 0}") ?? 0;
+    final completeQty = double.tryParse("${item["complete_qty"] ?? 0}") ?? 0;
+    final progress = issueQty <= 0 ? 0.0 : (completeQty / issueQty).clamp(0.0, 1.0).toDouble();
+    final poNo = (item["po_no"] ?? "-").toString();
+    final challan = (item["challan_no"] ?? "-").toString();
+    final drawingNo = (item["drawing_no"] ?? "").toString();
 
-          Expanded(
-            child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+    return Container(
+      margin: const EdgeInsets.only(top: 9),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xffE9EEF5)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xff1E293B).withValues(alpha: .035),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(13, 12, 8, 10),
+            child: Row(
               children: [
-
-                const Text(
-                  "Total Purchase Order",
-                  style: TextStyle(
-                    color: Colors.white70,
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: const Color(0xffEFF6FF),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.receipt_outlined,
+                    color: Color(0xff2563EB),
+                    size: 19,
                   ),
                 ),
-
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        poNo,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: Color(0xff172B4D),
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        "Challan: $challan",
+                        style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade400),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: .10),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.more_vert_rounded, color: Color(0xff64748B), size: 20),
+                  onSelected: (value) {
+                    switch (value) {
+                      case "approve":
+                        showApproveDialog(item);
+                        break;
+                      case "issue":
+                        showIssueDialog(item);
+                        break;
+                      case "drawing":
+                        openDrawingPdf(
+                          pdfUrl: (item["drawing_pdf"] ?? "").toString(),
+                          drawingNo: drawingNo.isEmpty ? "drawing" : drawingNo,
+                        );
+                        break;
+                      case "dispatch":
+                        showDispatchDialog(item);
+                        break;
+                    }
+                  },
+                  itemBuilder: (context) {
+                    final menus = <PopupMenuEntry<String>>[];
+                    final normalized = status.toLowerCase();
+                    if (normalized == "assigned") {
+                      menus.add(const PopupMenuItem(
+                        value: "approve",
+                        child: _PoMenuLabel(
+                          icon: Icons.check_circle_outline,
+                          color: Colors.green,
+                          text: "Accept PO",
+                        ),
+                      ));
+                    }
+                    menus.add(const PopupMenuItem(
+                      value: "issue",
+                      child: _PoMenuLabel(
+                        icon: Icons.report_problem_outlined,
+                        color: Colors.deepOrange,
+                        text: "Raise Issue",
+                      ),
+                    ));
+                    menus.add(const PopupMenuItem(
+                      value: "drawing",
+                      child: _PoMenuLabel(
+                        icon: Icons.picture_as_pdf_outlined,
+                        color: Colors.red,
+                        text: "Drawing PDF",
+                      ),
+                    ));
+                    if (normalized == "accepted" ||
+                        normalized == "in process" ||
+                        normalized == "partially completed") {
+                      menus.add(const PopupMenuItem(
+                        value: "dispatch",
+                        child: _PoMenuLabel(
+                          icon: Icons.local_shipping_outlined,
+                          color: Colors.blue,
+                          text: "Dispatch Material",
+                        ),
+                      ));
+                    }
+                    return menus;
+                  },
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xffEEF2F7)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(13, 11, 13, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  "${filteredList.length}",
+                  (item["item_name"] ?? "-").toString(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight:
-                        FontWeight.bold,
+                    fontSize: 13,
+                    color: Color(0xff26364A),
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    _poSmallInfo("Item Code", (item["item_code"] ?? "-").toString()),
+                    _poSmallInfo("Drawing", drawingNo.isEmpty ? "-" : drawingNo),
+                    _poSmallInfo("Rev", (item["revision"] ?? "-").toString()),
+                  ],
+                ),
+                const SizedBox(height: 11),
+                Row(
+                  children: [
+                    _poQtyTile("Issued", item["issue_qty"] ?? 0, const Color(0xff2563EB)),
+                    const SizedBox(width: 7),
+                    _poQtyTile("Finished", item["complete_qty"] ?? 0, const Color(0xff16A34A)),
+                    const SizedBox(width: 7),
+                    _poQtyTile("Balance", item["pending_qty"] ?? 0, const Color(0xffEA580C)),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(Icons.calendar_today_outlined, size: 13, color: Colors.blueGrey.shade400),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        "Issue: ${(item["issue_date"] ?? "-").toString()}",
+                        style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade500),
+                      ),
+                    ),
+                    Text(
+                      "${(progress * 100).toStringAsFixed(0)}%",
+                      style: const TextStyle(
+                        color: Color(0xff2563EB),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 6,
+                    backgroundColor: const Color(0xffEDF1F7),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      progress >= 1 ? const Color(0xff16A34A) : const Color(0xff3B82F6),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 9),
+                Row(
+                  children: [
+                    Icon(Icons.event_available_outlined, size: 13, color: Colors.blueGrey.shade400),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        "Return: ${(item["return_date"] ?? "-").toString()}",
+                        style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade500),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 11),
+                buildStatusActions(item),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
 
-      const SizedBox(height: 15),
-
-      Row(
-        mainAxisAlignment:
-            MainAxisAlignment.spaceAround,
-        children: [
-
-          summaryBox(
-            "Assigned",
-            assignedCount,
-            "assigned",
-          ),
-
-          summaryBox(
-            "Accepted",
-            acceptedCount,
-            "accepted",
-          ),
-
-          summaryBox(
-            "Process",
-            processCount,
-            "in process",
-          ),
-
-          summaryBox(
-            "Done",
-            completedCount,
-            "completed",
-          ),
-        ],
-      ),
-    ],
-  ),
-),
-
-      // SEARCH BOX
-      Container(
-        margin: const EdgeInsets.symmetric(
-          horizontal: 12,
-        ),
-        child: TextField(
-          controller: searchController,
-          onChanged: searchPO,
-          decoration: InputDecoration(
-            hintText: "Search PO No, Item Name",
-            prefixIcon: const Icon(Icons.search),
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15),
-              borderSide: BorderSide.none,
-            ),
+  Widget _poSmallInfo(String label, String value) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text("$label: ", style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade400)),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 130),
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10, color: Color(0xff526176), fontWeight: FontWeight.w600),
           ),
         ),
-      ),
+      ],
+    );
+  }
 
-      Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 8,
+  Widget _poQtyTile(String label, dynamic value, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .065),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: .10)),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
-            const Icon(
-              Icons.filter_list,
-              color: Colors.blue,
+            Text(
+              label,
+              style: TextStyle(fontSize: 9, color: color.withValues(alpha: .85), fontWeight: FontWeight.w600),
             ),
-
-            const SizedBox(width: 10),
-
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                value: selectedStatus,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding:
-                      const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius:
-                        BorderRadius.circular(12),
-                  ),
-                ),
-                items: const [
-                  DropdownMenuItem(
-                    value: "All",
-                    child: Text("All Status"),
-                  ),
-                  DropdownMenuItem(
-                    value: "assigned",
-                    child: Text("Assigned"),
-                  ),
-                  DropdownMenuItem(
-                    value: "accepted",
-                    child: Text("Accepted"),
-                  ),
-                  DropdownMenuItem(
-                    value: "in process",
-                    child: Text("In Process"),
-                  ),
-                  DropdownMenuItem(
-                    value: "partially completed",
-                    child: Text("Partially Completed"),
-                  ),
-                  DropdownMenuItem(
-                    value: "completed",
-                    child: Text("Completed"),
-                  ),
-                ],
-                onChanged: (value) {
-
-                  selectedStatus =
-                      value ?? "All";
-
-                  applyFilters();
-                },
-              ),
+            const SizedBox(height: 3),
+            Text(
+              "$value",
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, color: color, fontWeight: FontWeight.w800),
             ),
           ],
         ),
-      ),
-
-      const SizedBox(height: 10),
-
-          // ================= BODY =================
-
-          Expanded(
-
-            child: isLoading
-
-                ? const Center(
-                    child:
-                        CircularProgressIndicator(),
-                  )
-
-                : filteredList.isEmpty
-
-                    ? const Center(
-                        child: Text(
-                          "No Data Found",
-                        ),
-                      )
-
-                    : RefreshIndicator(
-
-                        onRefresh: fetchPurchaseData,
-
-                        child:
-                            ListView.builder(
-
-                          padding:
-                              const EdgeInsets.all(
-                            6,
-                          ),
-
-                          itemCount:
-                              filteredList
-                                  .length,
-
-                          itemBuilder:
-                              (context,
-                                  index) {
-
-                            final item =
-                                filteredList[
-                                    index];
-
-                            double totalQty =
-                              double.tryParse(
-                                item["issue_qty"].toString(),
-                              ) ??
-                              0;
-
-                            double completeQty =
-                              double.tryParse(
-                                item["complete_qty"].toString(),
-                              ) ??
-                              0;
-
-                            double progress =
-                                totalQty == 0
-
-                                    ? 0
-
-                                    : completeQty /
-                                        totalQty;
-
-                            return Container(
-                              margin: const EdgeInsets.only(
-                                bottom: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.grey.shade200,
-                                    blurRadius: 6,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Column(
-                                children: [
-
-                                  // Header
-
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: Colors.blue.shade50,
-                                      borderRadius: const BorderRadius.only(
-                                        topLeft: Radius.circular(12),
-                                        topRight: Radius.circular(12),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                item["PONo"].toString(),
-                                                style: const TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                              Text(
-                                                "Challan : ${item["challan_no"]}",
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                  color: Colors.grey,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-
-                                        Container(
-                                          padding:
-                                              const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: statusColor(
-                                              item["status"].toString(),
-                                            ).withValues(alpha: 0.15),
-                                            borderRadius:
-                                                BorderRadius.circular(20),
-                                          ),
-                                          child: Text(
-                                            item["status"].toString(),
-                                            style: TextStyle(
-                                              color: statusColor(
-                                                item["status"].toString(),
-                                              ),
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ),
-
-                                        const SizedBox(width: 5),
-
-                                        PopupMenuButton<String>(
-                                          icon: const Icon(
-                                            Icons.more_vert,
-                                            size: 20,
-                                          ),
-                                          onSelected: (value) {
-
-                                            switch (value) {
-
-                                              case "approve":
-                                                showApproveDialog(item);
-                                                break;
-
-                                              case "issue":
-                                                showIssueDialog(item);
-                                                break;
-
-                                              case "drawing":
-
-                                                Navigator.push(
-                                                  context,
-                                                  MaterialPageRoute(
-                                                    builder: (_) => PdfViewerScreen(
-                                                      pdfUrl: item["drawing_pdf"] ?? "",
-                                                      drawingNo: item["DrawingNo"] ?? "",
-                                                      
-                                                    ),
-                                                  ),
-                                                );
-
-                                                break;
-
-                                              case "dispatch":
-                                                showDispatchDialog(item);
-                                                break;
-                                            }
-                                          },
-                                          itemBuilder: (context) {
-
-                                            List<PopupMenuEntry<String>> menus = [];
-
-                                            final status = item["status"]
-                                                .toString()
-                                                .toLowerCase();
-
-                                            if (status == "assigned") {
-                                              menus.add(
-                                                const PopupMenuItem(
-                                                  value: "approve",
-                                                  child: Row(
-                                                    children: [
-                                                      Icon(
-                                                        Icons.check_circle,
-                                                        color: Colors.green,
-                                                        size: 18,
-                                                      ),
-                                                      SizedBox(width: 8),
-                                                      Text("Accept"),
-                                                    ],
-                                                  ),
-                                                ),
-                                              );
-                                            }
-
-                                            menus.add(
-                                                const PopupMenuItem(
-                                                value: "issue",
-                                                child: Row(
-                                                  children: [
-                                                    Icon(Icons.report_problem,
-                                                        color: Colors.red),
-                                                    SizedBox(width: 8),
-                                                    Text("Raise Issue"),
-                                                  ],
-                                                ),
-                                              ),
-                                            );
-
-                                            menus.add(
-                                              const PopupMenuItem(
-                                                value: "drawing",
-                                                child: Row(
-                                                  children: [
-                                                    Icon(Icons.picture_as_pdf,
-                                                        color: Colors.red,
-                                                        size: 18),
-                                                    SizedBox(width: 8),
-                                                    Text("Drawing PDF"),
-                                                  ],
-                                                ),
-                                              ),
-                                            );
-
-                                            if (status == "accepted" ||
-                                                status == "in process" ||
-                                                status == "partially completed") {
-                                              menus.add(
-                                                const PopupMenuItem(
-                                                  value: "dispatch",
-                                                  child: Row(
-                                                    children: [
-                                                      Icon(Icons.local_shipping,
-                                                          color: Colors.blue,
-                                                          size: 18),
-                                                      SizedBox(width: 8),
-                                                      Text("Dispatch Material"),
-                                                    ],
-                                                  ),
-                                                ),
-                                              );
-                                            }
-
-                                            return menus;
-                                          },
-                                        )
-                                      ],
-                                    ),
-                                  ),
-
-                                  // Item Name
-
-                                  Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-
-                                        Text(
-                                          item["ItemName"].toString(),
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-
-                                        const SizedBox(height: 4),
-
-                                        Text(
-                                          "Item Code : ${item["ItemCode"]}",
-                                          style: const TextStyle(
-                                            color: Colors.grey,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-
-                                  const Divider(height: 1),
-
-                                  Table(
-                                    border: TableBorder.all(
-                                      color: Colors.grey.shade300,
-                                      width: 0.5,
-                                    ),
-                                    children: [
-                                      TableRow(
-                                        decoration: BoxDecoration(
-                                          color: Colors.blue.shade50,
-                                        ),
-                                        children: [
-                                          tableHeader("Drawing"),
-                                          tableHeader("Issue"),
-                                          tableHeader("Finish"),
-                                          tableHeader("Balance"),
-                                        ],
-                                      ),
-
-                                      TableRow(
-                                        children: [
-                                          tableValue(
-                                            "${item["DrawingNo"]?.toString().isEmpty ?? true ? "-" : item["DrawingNo"]}\nRev: ${item["revision"] ?? "-"}",
-                                          ),
-
-                                          tableValue(
-                                            item["issueqty"]?.toString() ?? "0",
-                                          ),
-
-                                          tableValue(
-                                            item["FinishQty"]?.toString() ?? "0",
-                                          ),
-
-                                          tableValue(
-                                            item["BalacnceQty"]?.toString() ?? "0",
-                                          ),
-                                        ],
-                                      ),
-
-                                      TableRow(
-                                        decoration: BoxDecoration(
-                                          color: Colors.grey.shade50,
-                                        ),
-                                        children: [
-                                          tableHeader("Issue Dt"),
-
-                                          tableValue(
-                                            item["issuedate"]?.toString() ?? "-",
-                                          ),
-
-                                          tableHeader("Return Dt"),
-
-                                          tableValue(
-                                            item["returndate"]?.toString() ?? "-",
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-
-                                  Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-
-                                            Row(
-                                              children: [
-
-                                                const Icon(
-                                                  Icons.calendar_today,
-                                                  size: 14,
-                                                  color: Colors.grey,
-                                                ),
-
-                                                const SizedBox(width: 5),
-
-                                                Text(
-                                                  item["issue_date"]
-                                                      .toString(),
-                                                  style:
-                                                      const TextStyle(
-                                                    fontSize: 12,
-                                                    color: Colors.grey,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-
-                                            Text(
-                                              "${(progress * 100).toStringAsFixed(0)}%",
-                                              style: const TextStyle(
-                                                fontWeight:
-                                                    FontWeight.bold,
-                                                color:
-                                                    Color(0xff2563EB),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-
-                                        const SizedBox(height: 8),
-
-                                        ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          child: LinearProgressIndicator(
-                                            value: progress,
-                                            minHeight: 8,
-                                            backgroundColor:
-                                                Colors.grey.shade200,
-                                          ),
-                                        ),
-
-                                        const SizedBox(height: 12),
-
-                                        buildStatusActions(item),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-          ),
-        ],
       ),
     );
   }
@@ -830,21 +899,21 @@ applyFilters();
 
     data = data.where((item){
 
-      return item["PONo"]
+      return item["po_no"]
           .toString()
           .toLowerCase()
           .contains(search)
 
       ||
 
-      item["ItemName"]
+      item["item_name"]
           .toString()
           .toLowerCase()
           .contains(search)
 
       ||
 
-      item["DrawingNo"]
+      item["drawing_no"]
           .toString()
           .toLowerCase()
           .contains(search);
@@ -1007,7 +1076,7 @@ String _month(int month){
                   const SizedBox(height: 5),
 
                   Text(
-                    item["PONo"]
+                    item["po_no"]
                         .toString(),
                     style: const TextStyle(
                       color: Colors.grey,
@@ -1128,15 +1197,25 @@ String _month(int month){
 
                         try {
 
-                          await PurchaseOrderService.updatePOStatus(
-                            action: "approve",
-                            issueId: item["issueid"].toString(),
+                          final result =
+                              await PurchaseOrderService.approvePurchaseOrder(
+                            issueId: int.tryParse(
+                                  item["issue_id"].toString(),
+                                ) ??
+                                0,
                             remark: remarkController.text,
                             returnDate: returnDate!
                                 .toIso8601String()
                                 .split('T')
                                 .first,
                           );
+
+                          if (result["success"] != true) {
+                            throw Exception(
+                              result["message"] ??
+                                  "Purchase Order Accept Failed",
+                            );
+                          }
 
                           Navigator.pop(
                               context);
@@ -1177,165 +1256,124 @@ String _month(int month){
 }
 
 void showDispatchDialog(dynamic item) {
-
-  final challanController =
-      TextEditingController();
-  final remarkController = 
-      TextEditingController();
-
-  DateTime? dispatchDate;
+  final qtyController = TextEditingController();
+  final challanController = TextEditingController();
+  final vehicleController = TextEditingController();
+  final driverController = TextEditingController();
 
   showDialog(
     context: context,
     builder: (context) {
-
-      return StatefulBuilder(
-        builder: (context, setDialogState) {
-
-          return AlertDialog(
-            title: const Text(
-              "Dispatch Material",
-            ),
-
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-
-                  TextField(
-                    controller: challanController,
-                    decoration:
-                        const InputDecoration(
-                      labelText: "Challan No",
-                    ),
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  ListTile(
-                    contentPadding:
-                        EdgeInsets.zero,
-                    title: Text(
-                      dispatchDate == null
-                          ? "Select Dispatch Date"
-                          : "${dispatchDate!.day}/${dispatchDate!.month}/${dispatchDate!.year}",
-                    ),
-                    trailing: const Icon(
-                      Icons.calendar_month,
-                    ),
-                    onTap: () async {
-
-                      final picked =
-                          await showDatePicker(
-                        context: context,
-                        firstDate:
-                            DateTime(2020),
-                        lastDate:
-                            DateTime(2100),
-                        initialDate:
-                            DateTime.now(),
-                      );
-
-                      if (picked != null) {
-
-                        setDialogState(() {
-
-                          dispatchDate =
-                              picked;
-                        });
-                      }
-                    }, 
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  TextField(
-                    controller: remarkController,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: "Remark",
-                    ),
-                  ),
-                ],
+      return AlertDialog(
+        title: const Text("Dispatch Material"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                "PO No : ${item["po_no"] ?? "-"}",
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
-            ),
-
-            actions: [
-
-              TextButton(
-                onPressed: () =>
-                    Navigator.pop(context),
-                child:
-                    const Text("Cancel"),
+              const SizedBox(height: 10),
+              Text("Finish Qty : ${item["complete_qty"] ?? 0}"),
+              const SizedBox(height: 12),
+              TextField(
+                controller: qtyController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: "Dispatch Qty",
+                  border: OutlineInputBorder(),
+                ),
               ),
-
-              ElevatedButton(
-                onPressed: () async {
-
-                  if (challanController.text.trim().isEmpty) {
-                    Get.snackbar(
-                      "Validation",
-                      "Enter Challan No",
-                    );
-                    return;
-                  }
-
-                  if (dispatchDate == null) {
-                    Get.snackbar(
-                      "Validation",
-                      "Select Dispatch Date",
-                    );
-                    return;
-                  }
-
-                  final data = {
-                    "PONo": item["PONo"],
-                    "challan_no": challanController.text,
-                    "dispatch_date":
-                        dispatchDate?.toIso8601String(),
-                    "remark":
-                        remarkController.text,
-                  };
-
-                  debugPrint(data.toString());
-
-                  // await PurchaseOrderService.dispatchMaterial(data);
-
-                  final result =
-                      await PurchaseOrderService.dispatchMaterial(
-                    data,
-                  );
-
-                  if (result["success"] == true) {
-
-                    Navigator.pop(context);
-
-                    await fetchPurchaseData();
-
-                    Get.snackbar(
-                      "Success",
-                      result["message"] ??
-                          "Material Dispatched",
-                      backgroundColor: Colors.green,
-                      colorText: Colors.white,
-                    );
-
-                  } else {
-
-                    Get.snackbar(
-                      "Error",
-                      result["message"] ??
-                          "Dispatch Failed",
-                      backgroundColor: Colors.red,
-                      colorText: Colors.white,
-                    );
-                  }
-                },
-                child: const Text("Submit"),
+              const SizedBox(height: 10),
+              TextField(
+                controller: challanController,
+                decoration: const InputDecoration(
+                  labelText: "Challan No",
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: vehicleController,
+                decoration: const InputDecoration(
+                  labelText: "Vehicle No",
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: driverController,
+                decoration: const InputDecoration(
+                  labelText: "Driver Name",
+                  border: OutlineInputBorder(),
+                ),
               ),
             ],
-          );
-        },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final qty = qtyController.text.trim();
+              final challan = challanController.text.trim();
+
+              if (qty.isEmpty) {
+                Get.snackbar("Validation", "Enter Dispatch Qty");
+                return;
+              }
+
+              if ((double.tryParse(qty) ?? 0) <= 0) {
+                Get.snackbar("Validation", "Enter valid Dispatch Qty");
+                return;
+              }
+
+              if (challan.isEmpty) {
+                Get.snackbar("Validation", "Enter Challan No");
+                return;
+              }
+
+              final result =
+                  await PurchaseOrderService.dispatchPurchaseOrder(
+                issueId: int.tryParse(
+                      item["issue_id"].toString(),
+                    ) ??
+                    0,
+                qty: qty,
+                challanNo: challan,
+                vehicleNo: vehicleController.text.trim(),
+                driverName: driverController.text.trim(),
+              );
+
+              if (result["success"] == true) {
+                Navigator.pop(context);
+                await fetchPurchaseData();
+
+                Get.snackbar(
+                  "Success",
+                  result["message"] ??
+                      "Material Dispatched Successfully",
+                  backgroundColor: Colors.green,
+                  colorText: Colors.white,
+                );
+              } else {
+                Get.snackbar(
+                  "Error",
+                  result["message"] ?? "Dispatch Failed",
+                  backgroundColor: Colors.red,
+                  colorText: Colors.white,
+                );
+              }
+            },
+            child: const Text("Submit"),
+          ),
+        ],
       );
     },
   );
@@ -1448,10 +1486,11 @@ Widget buildStatusActions(
       onPressed: () async {
 
         final result =
-            await PurchaseOrderService.updatePOStatus(
-          action: "start",
-          issueId:
-              item["issueid"].toString(),
+            await PurchaseOrderService.startPurchaseOrder(
+          issueId: int.tryParse(
+                item["issue_id"].toString(),
+              ) ??
+              0,
         );
 
         if (result["success"] == true) {
@@ -1614,13 +1653,14 @@ void showCompleteDialog(dynamic item) {
           onPressed: () async {
 
             final result =
-                await PurchaseOrderService.completePO(
-              issueId:
-                  item["issueid"].toString(),
-              finishQty:
-                  qtyController.text,
-              remarks:
-                  noteController.text,
+                await PurchaseOrderService.completePurchaseOrder(
+              issueId: int.tryParse(
+                    item["issue_id"].toString(),
+                  ) ??
+                  0,
+              finishQty: qtyController.text,
+              challanNo: '',
+              remarks: noteController.text,
             );
 
             if (result["success"] == true) {
@@ -1648,62 +1688,71 @@ void showCompleteDialog(dynamic item) {
   );
 }
 void showIssueDialog(dynamic item) {
-
-  final noteController =
-      TextEditingController();
+  final noteController = TextEditingController();
 
   showDialog(
     context: context,
     builder: (_) => AlertDialog(
-
-      title: const Text(
-        "Raise Query / Problem",
-      ),
-
+      title: const Text("Raise Query / Problem"),
       content: TextField(
         controller: noteController,
         maxLines: 5,
         decoration: const InputDecoration(
-          hintText:
-              "Describe your problem...",
-          border:
-              OutlineInputBorder(),
+          hintText: "Describe your problem...",
+          border: OutlineInputBorder(),
         ),
       ),
-
       actions: [
-
         TextButton(
-          onPressed: () =>
-              Navigator.pop(context),
+          onPressed: () => Navigator.pop(context),
           child: const Text("Cancel"),
         ),
-
         ElevatedButton(
           onPressed: () async {
-
-            await PurchaseOrderService.updatePOStatus(
-              action: "issue",
-              issueId:
-                  item["issueid"]
-                      .toString(),
-              remark:
-                  noteController.text,
-            );
+            if (noteController.text.trim().isEmpty) {
+              Get.snackbar(
+                "Validation",
+                "Please describe your problem",
+              );
+              return;
+            }
 
             Navigator.pop(context);
 
             Get.snackbar(
-              "Success",
-              "Issue Submitted",
+              "Info",
+              "Raise Issue API is not available yet.",
+              backgroundColor: Colors.orange,
+              colorText: Colors.white,
             );
           },
-          child: const Text(
-            "Submit",
-          ),
+          child: const Text("Submit"),
         ),
       ],
     ),
   );
 }
+}
+
+class _PoMenuLabel extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  const _PoMenuLabel({
+    required this.icon,
+    required this.color,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: color, size: 18),
+        const SizedBox(width: 9),
+        Text(text),
+      ],
+    );
+  }
 }

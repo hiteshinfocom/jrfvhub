@@ -5,7 +5,7 @@ import '../../models/notification_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/notification_api.dart';
 import '../planning/planning_screen.dart';
-import '../jobwork/JobWorkScreen.dart';
+import '../jobwork/job_work_screen.dart';
 import '../dispatch/dispatch_screen.dart';
 import '../ready_items/ready_stock_screen.dart';
 
@@ -46,9 +46,8 @@ class _NotificationScreenState
       vendorCode = user["partycode"] ?? "";
 
       notifications =
-          await NotificationApi.getNotifications(
-        vendorCode,
-      );
+    await NotificationApi.getNotifications();
+    
     } catch (e) {
       debugPrint(e.toString());
     }
