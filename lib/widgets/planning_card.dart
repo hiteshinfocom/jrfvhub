@@ -5,6 +5,7 @@ import '../models/planning_model.dart';
 
 class PlanningCard extends StatelessWidget {
   final PlanningModel planning;
+  final String type;
   final VoidCallback? onAccept;
   final VoidCallback? onReject;
   final VoidCallback onPdf;
@@ -12,6 +13,7 @@ class PlanningCard extends StatelessWidget {
   const PlanningCard({
     super.key,
     required this.planning,
+    required this.type,
     required this.onAccept,
     required this.onReject,
     required this.onPdf,
@@ -22,22 +24,33 @@ class PlanningCard extends StatelessWidget {
   // ==========================================================
 
   String _formatDate(DateTime? date) {
-    if (date == null) return 'Date not updated';
+  if (date == null) return '-';
 
     return DateFormat('dd MMM yyyy').format(date);
   }
 
   String _formatMonth(String value) {
-    if (value.trim().isEmpty) return '-';
+  final text = value.trim();
 
+  if (text.isEmpty) return '-';
+
+  final formats = [
+    DateFormat('yyyy-MM-dd'),
+    DateFormat('yyyy-MM'),
+    DateFormat('MMM yyyy'),
+    DateFormat('MMMM yyyy'),
+  ];
+
+  for (final format in formats) {
     try {
       return DateFormat('MMM yyyy').format(
-        DateTime.parse(value),
+        format.parseStrict(text),
       );
-    } catch (_) {
-      return value;
-    }
+    } catch (_) {}
   }
+
+  return text;
+}
 
   // ==========================================================
   // BUILD
@@ -50,9 +63,15 @@ class PlanningCard extends StatelessWidget {
     final isVendor = planning.isVendorDepartment;
     final isPending = planning.isPending;
 
-    final status = planning.vendorStatus.trim().isEmpty
+    final normalizedStatus = planning.vendorStatus.trim().toLowerCase();
+
+    final status = normalizedStatus.isEmpty
         ? 'Pending'
-        : planning.vendorStatus.trim();
+        : normalizedStatus == 'accept' || normalizedStatus == 'accepted'
+            ? 'Accepted'
+            : normalizedStatus == 'reject' || normalizedStatus == 'rejected'
+                ? 'Rejected'
+                : planning.vendorStatus.trim();
 
     final displayDate = planning.displayPlanningDate;
     final displayDateLabel = planning.displayPlanningDateLabel;
@@ -217,9 +236,10 @@ class PlanningCard extends StatelessWidget {
 
                   _DetailData(
                     icon: Icons.inventory_2_outlined,
-                    label: 'Qty',
-                    value:
-                        '${planning.departmentQty.toStringAsFixed(0)} PCS',
+                    label: type == 'delay' ? 'WO Qty' : 'Qty',
+                    value: type.toLowerCase() == 'delay'
+                    ? '${planning.woQty.toStringAsFixed(3)} PCS'
+                    : '${planning.departmentQty.toStringAsFixed(3)} PCS',
                   ),
 
                   _DetailData(
@@ -284,7 +304,7 @@ class PlanningCard extends StatelessWidget {
 
                 // Accept / Reject only for vendor pending planning
 
-                if (isPending) ...[
+                if (isVendor && isPending) ...[
                   const SizedBox(width: 5),
 
                   _iconAction(
@@ -414,11 +434,11 @@ class PlanningCard extends StatelessWidget {
     final Color background;
     final IconData icon;
 
-    if (normalized == 'accept') {
+    if (normalized == 'accept' || normalized == 'accepted') {
       foreground = Colors.green.shade800;
       background = Colors.green.shade50;
       icon = Icons.check_circle;
-    } else if (normalized == 'reject') {
+    } else if (normalized == 'reject' || normalized == 'rejected') {
       foreground = Colors.red.shade800;
       background = Colors.red.shade50;
       icon = Icons.cancel;

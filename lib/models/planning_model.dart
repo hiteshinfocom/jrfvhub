@@ -13,6 +13,7 @@ class PlanningModel {
   final DateTime? weekEndDate;
 
   final double departmentQty;
+  final double woQty;
   final double remainStock;
 
   final String priorityStatus;
@@ -39,6 +40,7 @@ class PlanningModel {
     required this.weekStartDate,
     required this.weekEndDate,
     required this.departmentQty,
+    required this.woQty,
     required this.remainStock,
     required this.priorityStatus,
     required this.currentStatus,
@@ -50,33 +52,78 @@ class PlanningModel {
     required this.drawingPdf,
   });
 
-  // ==========================================================
   // SAFE JSON HELPERS
-  // ==========================================================
 
-  static String _stringValue(dynamic value, [String fallback = '']) {
-    return value?.toString() ?? fallback;
+  static String _stringValue(
+    dynamic value, [
+    String fallback = '',
+  ]) {
+    if (value == null) return fallback;
+
+    final result = value.toString().trim();
+
+    return result.isEmpty ? fallback : result;
+  }
+
+  static int _intValue(dynamic value) {
+    if (value == null) return 0;
+
+    if (value is num) return value.toInt();
+
+    final text = value.toString().trim().replaceAll(',', '');
+
+    return int.tryParse(text) ??
+        double.tryParse(text)?.toInt() ??
+        0;
   }
 
   static double _doubleValue(dynamic value) {
-    return double.tryParse(value?.toString() ?? '') ?? 0;
+    if (value == null) return 0;
+
+    if (value is num) return value.toDouble();
+
+    final text = value.toString().trim().replaceAll(',', '');
+
+    return double.tryParse(text) ?? 0;
   }
 
   static DateTime? _parseDate(dynamic value) {
-    if (value == null || value.toString().trim().isEmpty) {
+    if (value == null) return null;
+
+    if (value is DateTime) return value;
+
+    final text = value.toString().trim();
+
+    if (text.isEmpty ||
+        text.startsWith('0000-00-00') ||
+        text == '0000' ||
+        text.toLowerCase() == 'null') {
       return null;
     }
 
-    return DateTime.tryParse(value.toString());
+    return DateTime.tryParse(text);
   }
 
-  // ==========================================================
+  static dynamic _getValue(
+    Map<String, dynamic> json,
+    List<String> keys,
+  ) {
+    for (final key in keys) {
+      if (json.containsKey(key) && json[key] != null) {
+        return json[key];
+      }
+    }
+
+    return null;
+  }
+
   // FROM JSON
-  // ==========================================================
 
   factory PlanningModel.fromJson(Map<String, dynamic> json) {
     return PlanningModel(
-      id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
+      id: _intValue(
+        _getValue(json, ['id', 'ID', 'PlanningID']),
+      ),
 
       drawingNo: _stringValue(json['DrawingNo']),
       drawingVersion: _stringValue(json['DrawingVersion']),
@@ -91,6 +138,7 @@ class PlanningModel {
       weekEndDate: _parseDate(json['WeekEndDate']),
 
       departmentQty: _doubleValue(json['DepartmentQty']),
+      woQty: _doubleValue(json['WoQty']),
       remainStock: _doubleValue(json['RemainStock']),
 
       priorityStatus: _stringValue(
@@ -126,9 +174,7 @@ class PlanningModel {
     );
   }
 
-  // ==========================================================
   // TO JSON
-  // ==========================================================
 
   Map<String, dynamic> toJson() {
     return {
@@ -147,6 +193,7 @@ class PlanningModel {
       'WeekEndDate': weekEndDate?.toIso8601String(),
 
       'DepartmentQty': departmentQty,
+      'WoQty': woQty,
       'RemainStock': remainStock,
 
       'PriorityStatus': priorityStatus,
@@ -165,9 +212,7 @@ class PlanningModel {
     };
   }
 
-  // ==========================================================
   // DEPARTMENT CLASSIFICATION
-  // ==========================================================
 
   static const Set<String> vendorDepartments = {
     'V1',
@@ -185,9 +230,7 @@ class PlanningModel {
     return !isVendorDepartment;
   }
 
-  // ==========================================================
   // VENDOR STATUS
-  // ==========================================================
 
   bool get isPending {
     return isVendorDepartment &&
@@ -204,9 +247,11 @@ class PlanningModel {
         vendorStatus.trim().toLowerCase() == 'reject';
   }
 
-  // ==========================================================
   // DISPLAY HELPERS
-  // ==========================================================
+
+  double get displayQty {
+    return isVendorDepartment ? departmentQty : woQty;
+  }
 
   String get displayDepartment {
     return departmentProcess.trim().isEmpty

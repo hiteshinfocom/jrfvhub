@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:get/get.dart';
@@ -8,46 +10,38 @@ import '../../services/planning_service.dart';
 import '../../widgets/planning_card.dart';
 
 class PlanningScreen extends StatefulWidget {
-  const PlanningScreen({super.key});
+  final String type;
+  final String priority;
+
+  const PlanningScreen({
+    super.key,
+    this.type = 'regular',
+    this.priority = 'All',
+  });
 
   @override
   State<PlanningScreen> createState() => _PlanningScreenState();
 }
 
 class _PlanningScreenState extends State<PlanningScreen> {
-  // ==========================================================
-  // CONTROLLERS
-  // ==========================================================
-
   final TextEditingController searchController =
       TextEditingController();
 
-  // ==========================================================
-  // DATA
-  // ==========================================================
+  Timer? _searchDebounce;
+
+  int _requestId = 0;
 
   List<PlanningModel> planningList = [];
-
-  List<PlanningModel> filteredList = [];
-
-  // ==========================================================
-  // FILTERS
-  // ==========================================================
 
   String selectedStatus = 'All';
   String selectedMonth = 'All';
   String selectedWeek = 'All';
-
-  // ==========================================================
-  // STATES
-  // ==========================================================
+  late String selectedPriority;
 
   bool loading = true;
   bool filterLoading = false;
-
-  // ==========================================================
-  // STATUS OPTIONS
-  // ==========================================================
+  bool actionLoading = false;
+  bool excelLoading = false;
 
   final List<String> statusOptions = [
     'All',
@@ -56,13 +50,24 @@ class _PlanningScreenState extends State<PlanningScreen> {
     'Reject',
   ];
 
-  // ==========================================================
-  // INIT
-  // ==========================================================
+  final List<String> priorityOptions = [
+    'All',
+    'Most Urgent',
+    'Urgent',
+    'Very High',
+    'High',
+  ];
+
+  bool get isDelay =>
+      widget.type.trim().toLowerCase() == 'delay';
 
   @override
   void initState() {
     super.initState();
+
+    selectedPriority = priorityOptions.contains(widget.priority)
+        ? widget.priority
+        : 'All';
 
     searchController.addListener(_onSearchChanged);
 
@@ -76,6 +81,8 @@ class _PlanningScreenState extends State<PlanningScreen> {
   Future<void> loadPlanning() async {
     if (!mounted) return;
 
+    final currentRequest = ++_requestId;
+
     setState(() {
       loading = planningList.isEmpty;
       filterLoading = planningList.isNotEmpty;
@@ -85,30 +92,31 @@ class _PlanningScreenState extends State<PlanningScreen> {
       final data = await PlanningService.getPlanning(
         search: searchController.text.trim(),
         status: selectedStatus,
-        month: selectedMonth == 'All'
+        month: selectedMonth == 'All' ? '' : selectedMonth,
+        week: selectedWeek == 'All' ? '' : selectedWeek,
+        priority: selectedPriority == 'All'
             ? ''
-            : selectedMonth,
-        week: selectedWeek == 'All'
-            ? ''
-            : selectedWeek,
+            : selectedPriority,
+        type: isDelay ? 'delay' : 'regular',
       );
 
-      if (!mounted) return;
+      if (!mounted || currentRequest != _requestId) return;
 
       setState(() {
         planningList = data;
-        filteredList = data;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || currentRequest != _requestId) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString()),
-        ),
+      Get.snackbar(
+        'Planning Error',
+        _cleanError(e),
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 3),
+        margin: const EdgeInsets.all(12),
       );
     } finally {
-      if (mounted) {
+      if (mounted && currentRequest == _requestId) {
         setState(() {
           loading = false;
           filterLoading = false;
@@ -117,99 +125,35 @@ class _PlanningScreenState extends State<PlanningScreen> {
     }
   }
 
+  String _cleanError(dynamic error) {
+    final value = error.toString();
+
+    return value.startsWith('Exception: ')
+        ? value.substring(11)
+        : value;
+  }
+
   // ==========================================================
   // SEARCH
   // ==========================================================
 
   void _onSearchChanged() {
-    _applyFilters();
-  }
+    if (!mounted) return;
 
-  void _applyFilters() {
-  final keyword = searchController.text.trim().toLowerCase();
+    setState(() {});
 
-  if (keyword.isEmpty) {
-    setState(() {
-      filteredList = planningList;
-    });
-    return;
-  }
+    _searchDebounce?.cancel();
 
-  setState(() {
-    filteredList = planningList.where((item) {
-      return item.drawingNo.toLowerCase().contains(keyword) ||
-          item.itemDesc.toLowerCase().contains(keyword) ||
-          item.drawingVersion.toLowerCase().contains(keyword) ||
-          item.vendorName.toLowerCase().contains(keyword) ||
-          item.departmentProcess.toLowerCase().contains(keyword) ||
-          item.vendorStatus.toLowerCase().contains(keyword);
-    }).toList();
-  });
-}
-
-  // ==========================================================
-  // STATUS CHANGE
-  // ==========================================================
-
-  Future<void> onStatusChanged(String? value) async {
-    if (value == null) return;
-
-    setState(() {
-      selectedStatus = value;
-    });
-
-    await loadPlanning();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () {
+        if (mounted) loadPlanning();
+      },
+    );
   }
 
   // ==========================================================
-  // MONTH CHANGE
-  // ==========================================================
-
-  Future<void> onMonthChanged(String? value) async {
-    if (value == null) return;
-
-    setState(() {
-      selectedMonth = value;
-
-      // Month changes => reset week
-      selectedWeek = 'All';
-    });
-
-    await loadPlanning();
-  }
-
-  // ==========================================================
-  // WEEK CHANGE
-  // ==========================================================
-
-  Future<void> onWeekChanged(String? value) async {
-    if (value == null) return;
-
-    setState(() {
-      selectedWeek = value;
-    });
-
-    await loadPlanning();
-  }
-
-  // ==========================================================
-  // CLEAR FILTERS
-  // ==========================================================
-
-  Future<void> clearFilters() async {
-    searchController.clear();
-
-    setState(() {
-      selectedStatus = 'All';
-      selectedMonth = 'All';
-      selectedWeek = 'All';
-    });
-
-    await loadPlanning();
-  }
-
-  // ==========================================================
-  // GET MONTH OPTIONS
+  // FILTER OPTIONS
   // ==========================================================
 
   List<String> get monthOptions {
@@ -218,70 +162,51 @@ class _PlanningScreenState extends State<PlanningScreen> {
     for (final item in planningList) {
       final value = item.monthOfPlanning.trim();
 
-      if (value.isNotEmpty) {
-        values.add(value);
-      }
+      if (value.isNotEmpty) values.add(value);
     }
 
     final list = values.toList();
 
     list.sort((a, b) {
-      try {
-        return DateTime.parse(a)
-            .compareTo(DateTime.parse(b));
-      } catch (_) {
-        return a.compareTo(b);
+      final dateA = DateTime.tryParse(a);
+      final dateB = DateTime.tryParse(b);
+
+      if (dateA != null && dateB != null) {
+        return dateA.compareTo(dateB);
       }
+
+      return a.compareTo(b);
     });
 
-    return [
-      'All',
-      ...list,
-    ];
+    return ['All', ...list];
   }
-
-  // ==========================================================
-  // GET WEEK OPTIONS
-  // ==========================================================
 
   List<String> get weekOptions {
     final values = <String>{};
 
     for (final item in planningList) {
-      // If month selected, only show weeks of that month.
       if (selectedMonth != 'All' &&
-          item.monthOfPlanning.trim() !=
-              selectedMonth.trim()) {
+          item.monthOfPlanning.trim() != selectedMonth.trim()) {
         continue;
       }
 
       final value = item.weekOfPlanning.trim();
 
-      if (value.isNotEmpty) {
-        values.add(value);
-      }
+      if (value.isNotEmpty) values.add(value);
     }
 
     final list = values.toList();
 
     list.sort((a, b) {
-      final aNumber =
-          int.tryParse(
-                RegExp(r'\d+')
-                    .firstMatch(a)
-                    ?.group(0) ??
-                    '',
-              ) ??
-              9999;
+      final aNumber = int.tryParse(
+            RegExp(r'\d+').firstMatch(a)?.group(0) ?? '',
+          ) ??
+          9999;
 
-      final bNumber =
-          int.tryParse(
-                RegExp(r'\d+')
-                    .firstMatch(b)
-                    ?.group(0) ??
-                    '',
-              ) ??
-              9999;
+      final bNumber = int.tryParse(
+            RegExp(r'\d+').firstMatch(b)?.group(0) ?? '',
+          ) ??
+          9999;
 
       if (aNumber != bNumber) {
         return aNumber.compareTo(bNumber);
@@ -290,256 +215,51 @@ class _PlanningScreenState extends State<PlanningScreen> {
       return a.compareTo(b);
     });
 
-    return [
-      'All',
-      ...list,
-    ];
+    return ['All', ...list];
   }
 
-  // ==========================================================
-  // MONTH DISPLAY
-  // ==========================================================
-
   String displayMonth(String value) {
-    if (value == 'All') {
-      return 'All Months';
-    }
+    if (value == 'All') return 'All Months';
 
     try {
-      return DateFormat(
-        'MMM yyyy',
-      ).format(
-        DateTime.parse(value),
-      );
+      return DateFormat('MMM yyyy').format(DateTime.parse(value));
     } catch (_) {
       return value;
     }
   }
 
   // ==========================================================
-  // MESSAGE DIALOG
+  // CLEAR FILTERS
   // ==========================================================
 
-  void showMessageDialog({
-    required String message,
-    required bool success,
-  }) {
-    if (!mounted) return;
+  Future<void> clearFilters() async {
+    _searchDebounce?.cancel();
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-          ),
-          title: Row(
-            children: [
-              Icon(
-                success
-                    ? Icons.check_circle
-                    : Icons.error,
-                color: success
-                    ? Colors.green
-                    : Colors.red,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                success
-                    ? "Success"
-                    : "સૂચના",
-              ),
-            ],
-          ),
-          content: Text(
-            message,
-            style: const TextStyle(
-              fontSize: 16,
-            ),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-              },
-              child: const Text("બરાબર"),
-            ),
-          ],
-        );
-      },
-    );
-  }
+    searchController.clear();
 
-  // ==========================================================
-  // DOWNLOAD EXCEL
-  // ==========================================================
+    setState(() {
+      selectedStatus = 'All';
+      selectedMonth = 'All';
+      selectedWeek = 'All';
 
-  Future<void> downloadExcel() async {
-    try {
-      await PlanningService.downloadExcel();
+      // Preserve the priority passed by the Delay screen.
+      selectedPriority = priorityOptions.contains(widget.priority)
+          ? widget.priority
+          : 'All';
+    });
 
-      if (!mounted) return;
-
-      showMessageDialog(
-        success: true,
-        message:
-            "Planning Excel downloaded successfully.",
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      showMessageDialog(
-        success: false,
-        message: e.toString(),
-      );
-    }
-  }
-
-  // ==========================================================
-  // ACCEPT PLANNING
-  // ==========================================================
-
-  Future<void> acceptPlanning(PlanningModel planning) async {
-  // Company material cannot be accepted by vendor.
-  if (!planning.isVendorDepartment) {
-    showMessageDialog(
-      success: false,
-      message: 'Company material planning cannot be accepted by vendor.',
-    );
-    return;
-  }
-
-  if (!planning.isPending) {
-    showMessageDialog(
-      success: false,
-      message: 'Only pending vendor planning can be accepted.',
-    );
-    return;
-  }
-
-  if (planning.weekStartDate == null ||
-      planning.weekEndDate == null) {
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Planning Week Not Found'),
-      ),
-    );
-
-    return;
-  }
-
-  final acceptResult = await AcceptDialog.show(
-    context: context,
-    weekStartDate: planning.weekStartDate!,
-    weekEndDate: planning.weekEndDate!,
-  );
-
-  if (acceptResult == null) return;
-
-  final result = await PlanningService.acceptPlanning(
-    planningId: planning.id,
-    completionDate: DateFormat('yyyy-MM-dd').format(
-      acceptResult.date,
-    ),
-    reason: acceptResult.reason,
-    isExtended: acceptResult.isExtended,
-  );
-
-  if (!mounted) return;
-
-  showMessageDialog(
-    message: result['message']?.toString() ?? '',
-    success: result['success'] == true,
-  );
-
-  if (result['success'] == true) {
     await loadPlanning();
   }
-}
 
   // ==========================================================
-  // REJECT PLANNING
-  // ==========================================================
-
-  Future<void> rejectPlanning(PlanningModel planning) async {
-  // Company material cannot be rejected by vendor.
-  if (!planning.isVendorDepartment) {
-    showMessageDialog(
-      success: false,
-      message: 'Company material planning cannot be rejected by vendor.',
-    );
-    return;
-  }
-
-  if (!planning.isPending) {
-    showMessageDialog(
-      success: false,
-      message: 'Only pending vendor planning can be rejected.',
-    );
-    return;
-  }
-
-  final confirm = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) {
-      return AlertDialog(
-        title: const Text('Reject Planning'),
-        content: const Text(
-          'Are you sure you want to reject this planning?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop(false);
-            },
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-            ),
-            onPressed: () {
-              Navigator.of(dialogContext).pop(true);
-            },
-            child: const Text(
-              'Reject',
-              style: TextStyle(color: Colors.white),
-            ),
-          ),
-        ],
-      );
-    },
-  );
-
-  if (confirm != true) return;
-
-  final result = await PlanningService.rejectPlanning(
-    planningId: planning.id,
-  );
-
-  if (!mounted) return;
-
-  showMessageDialog(
-    message: result['message']?.toString() ?? '',
-    success: result['success'] == true,
-  );
-
-  if (result['success'] == true) {
-    await loadPlanning();
-  }
-}
-
-  // ==========================================================
-  // COMPACT FILTER BAR + FILTER BOTTOM SHEET
+  // FILTER BOTTOM SHEET
   // ==========================================================
 
   Future<void> showFilterSheet() async {
     String tempStatus = selectedStatus;
     String tempMonth = selectedMonth;
     String tempWeek = selectedWeek;
+    String tempPriority = selectedPriority;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -548,6 +268,32 @@ class _PlanningScreenState extends State<PlanningScreen> {
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, sheetSetState) {
+            final availableWeeks = <String>{
+              'All',
+              ...planningList
+                  .where((item) =>
+                      tempMonth == 'All' ||
+                      item.monthOfPlanning.trim() == tempMonth.trim())
+                  .map((item) => item.weekOfPlanning.trim())
+                  .where((week) => week.isNotEmpty),
+            }.toList()
+              ..sort((a, b) {
+                if (a == 'All') return -1;
+                if (b == 'All') return 1;
+
+                final an = int.tryParse(
+                      RegExp(r'\d+').firstMatch(a)?.group(0) ?? '',
+                    ) ??
+                    9999;
+
+                final bn = int.tryParse(
+                      RegExp(r'\d+').firstMatch(b)?.group(0) ?? '',
+                    ) ??
+                    9999;
+
+                return an.compareTo(bn);
+              });
+
             Widget filterField({
               required String label,
               required String value,
@@ -555,8 +301,12 @@ class _PlanningScreenState extends State<PlanningScreen> {
               required ValueChanged<String?> onChanged,
               String Function(String)? displayText,
             }) {
+              final safeValue = options.contains(value)
+                  ? value
+                  : 'All';
+
               return DropdownButtonFormField<String>(
-                initialValue: options.contains(value) ? value : options.first,
+                initialValue: safeValue,
                 isExpanded: true,
                 decoration: InputDecoration(
                   labelText: label,
@@ -582,29 +332,6 @@ class _PlanningScreenState extends State<PlanningScreen> {
                 onChanged: onChanged,
               );
             }
-
-            final availableWeeks = <String>{
-              'All',
-              ...planningList
-                  .where((item) =>
-                      tempMonth == 'All' ||
-                      item.monthOfPlanning.trim() == tempMonth.trim())
-                  .map((item) => item.weekOfPlanning.trim())
-                  .where((week) => week.isNotEmpty),
-            }.toList()
-              ..sort((a, b) {
-                if (a == 'All') return -1;
-                if (b == 'All') return 1;
-                final an = int.tryParse(
-                      RegExp(r'\d+').firstMatch(a)?.group(0) ?? '',
-                    ) ??
-                    9999;
-                final bn = int.tryParse(
-                      RegExp(r'\d+').firstMatch(b)?.group(0) ?? '',
-                    ) ??
-                    9999;
-                return an.compareTo(bn);
-              });
 
             return SafeArea(
               child: Container(
@@ -652,6 +379,10 @@ class _PlanningScreenState extends State<PlanningScreen> {
                               tempStatus = 'All';
                               tempMonth = 'All';
                               tempWeek = 'All';
+                              tempPriority =
+                                  priorityOptions.contains(widget.priority)
+                                      ? widget.priority
+                                      : 'All';
                             });
                           },
                           child: const Text('Reset'),
@@ -659,6 +390,19 @@ class _PlanningScreenState extends State<PlanningScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
+
+                    filterField(
+                      label: 'Priority',
+                      value: tempPriority,
+                      options: priorityOptions,
+                      onChanged: (value) {
+                        if (value != null) {
+                          sheetSetState(() => tempPriority = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+
                     filterField(
                       label: 'Status',
                       value: tempStatus,
@@ -670,6 +414,7 @@ class _PlanningScreenState extends State<PlanningScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
+
                     filterField(
                       label: 'Month',
                       value: tempMonth,
@@ -685,6 +430,7 @@ class _PlanningScreenState extends State<PlanningScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
+
                     filterField(
                       label: 'Week',
                       value: tempWeek,
@@ -696,6 +442,7 @@ class _PlanningScreenState extends State<PlanningScreen> {
                       },
                     ),
                     const SizedBox(height: 18),
+
                     Row(
                       children: [
                         Expanded(
@@ -723,7 +470,9 @@ class _PlanningScreenState extends State<PlanningScreen> {
                                 selectedStatus = tempStatus;
                                 selectedMonth = tempMonth;
                                 selectedWeek = tempWeek;
+                                selectedPriority = tempPriority;
                               });
+
                               Navigator.pop(sheetContext);
                               loadPlanning();
                             },
@@ -742,11 +491,28 @@ class _PlanningScreenState extends State<PlanningScreen> {
     );
   }
 
+  // ==========================================================
+  // ACTIVE FILTER BAR
+  // ==========================================================
+
   Widget buildFilters() {
     final activeFilters = <String>[];
-    if (selectedStatus != 'All') activeFilters.add(selectedStatus);
-    if (selectedMonth != 'All') activeFilters.add(displayMonth(selectedMonth));
-    if (selectedWeek != 'All') activeFilters.add(selectedWeek);
+
+    if (selectedStatus != 'All') {
+      activeFilters.add(selectedStatus);
+    }
+
+    if (selectedMonth != 'All') {
+      activeFilters.add(displayMonth(selectedMonth));
+    }
+
+    if (selectedWeek != 'All') {
+      activeFilters.add(selectedWeek);
+    }
+
+    if (selectedPriority != 'All') {
+      activeFilters.add(selectedPriority);
+    }
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 3),
@@ -778,7 +544,7 @@ class _PlanningScreenState extends State<PlanningScreen> {
           Expanded(
             child: activeFilters.isEmpty
                 ? Text(
-                    'Status · Month · Week',
+                    'Status · Month · Week · Priority',
                     style: TextStyle(
                       fontSize: 11,
                       color: Colors.grey.shade600,
@@ -788,23 +554,21 @@ class _PlanningScreenState extends State<PlanningScreen> {
                 : SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: activeFilters
-                          .map(
-                            (filter) => Padding(
-                              padding: const EdgeInsets.only(right: 5),
-                              child: Chip(
-                                label: Text(
-                                  filter,
-                                  style: const TextStyle(fontSize: 10),
-                                ),
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                                padding: EdgeInsets.zero,
-                              ),
+                      children: activeFilters.map((filter) {
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 5),
+                          child: Chip(
+                            label: Text(
+                              filter,
+                              style: const TextStyle(fontSize: 10),
                             ),
-                          )
-                          .toList(),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            padding: EdgeInsets.zero,
+                          ),
+                        );
+                      }).toList(),
                     ),
                   ),
           ),
@@ -826,30 +590,286 @@ class _PlanningScreenState extends State<PlanningScreen> {
   }
 
   // ==========================================================
-  // BUILD BODY
+  // MESSAGE DIALOG
+  // ==========================================================
+
+  void showMessageDialog({
+    required String message,
+    required bool success,
+  }) {
+    if (!mounted) return;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+          title: Row(
+            children: [
+              Icon(
+                success ? Icons.check_circle : Icons.error,
+                color: success ? Colors.green : Colors.red,
+              ),
+              const SizedBox(width: 10),
+              Text(success ? 'Success' : 'સૂચના'),
+            ],
+          ),
+          content: Text(
+            message,
+            style: const TextStyle(fontSize: 15),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('બરાબર'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // ==========================================================
+  // EXCEL DOWNLOAD
+  // ==========================================================
+
+  Future<void> downloadExcel() async {
+    if (excelLoading) return;
+
+    if (isDelay &&
+        (selectedPriority == 'All' || selectedPriority.isEmpty)) {
+      showMessageDialog(
+        success: false,
+        message: 'Excel download માટે પહેલાં Delay Priority પસંદ કરો.',
+      );
+      return;
+    }
+
+    setState(() => excelLoading = true);
+
+    try {
+      await PlanningService.downloadExcel(
+        type: isDelay ? 'delay' : 'regular',
+        search: searchController.text.trim(),
+        status: selectedStatus,
+        month: selectedMonth == 'All' ? '' : selectedMonth,
+        week: selectedWeek == 'All' ? '' : selectedWeek,
+        priority: selectedPriority == 'All' ? '' : selectedPriority,
+      );
+
+      if (!mounted) return;
+
+      showMessageDialog(
+        success: true,
+        message: isDelay
+            ? '$selectedPriority Delay Planning Excel downloaded successfully.'
+            : 'Planning Excel downloaded successfully.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      showMessageDialog(
+        success: false,
+        message: _cleanError(e),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => excelLoading = false);
+      }
+    }
+  }
+
+  // ==========================================================
+  // ACCEPT PLANNING
+  // ==========================================================
+
+  Future<void> acceptPlanning(PlanningModel planning) async {
+    if (actionLoading) return;
+
+    if (!planning.isVendorDepartment) {
+      showMessageDialog(
+        success: false,
+        message: 'Company material planning cannot be accepted by vendor.',
+      );
+      return;
+    }
+
+    if (!planning.isPending) {
+      showMessageDialog(
+        success: false,
+        message: 'Only pending vendor planning can be accepted.',
+      );
+      return;
+    }
+
+    if (planning.weekStartDate == null ||
+        planning.weekEndDate == null) {
+      showMessageDialog(
+        success: false,
+        message: 'Planning Week Not Found',
+      );
+      return;
+    }
+
+    final acceptResult = await AcceptDialog.show(
+      context: context,
+      weekStartDate: planning.weekStartDate!,
+      weekEndDate: planning.weekEndDate!,
+    );
+
+    if (acceptResult == null || !mounted) return;
+
+    setState(() => actionLoading = true);
+
+    try {
+      final result = await PlanningService.acceptPlanning(
+        planningId: planning.id,
+        completionDate: DateFormat('yyyy-MM-dd').format(
+          acceptResult.date,
+        ),
+        reason: acceptResult.reason,
+        isExtended: acceptResult.isExtended,
+      );
+
+      if (!mounted) return;
+
+      final success = result['success'] == true;
+
+      showMessageDialog(
+        message: result['message']?.toString() ??
+            (success ? 'Planning accepted.' : 'Unable to accept planning.'),
+        success: success,
+      );
+
+      if (success) {
+        await loadPlanning();
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      showMessageDialog(
+        success: false,
+        message: _cleanError(e),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => actionLoading = false);
+      }
+    }
+  }
+
+  // ==========================================================
+  // REJECT PLANNING
+  // ==========================================================
+
+  Future<void> rejectPlanning(PlanningModel planning) async {
+    if (actionLoading) return;
+
+    if (!planning.isVendorDepartment) {
+      showMessageDialog(
+        success: false,
+        message: 'Company material planning cannot be rejected by vendor.',
+      );
+      return;
+    }
+
+    if (!planning.isPending) {
+      showMessageDialog(
+        success: false,
+        message: 'Only pending vendor planning can be rejected.',
+      );
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Reject Planning'),
+          content: const Text(
+            'Are you sure you want to reject this planning?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Reject'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirm != true || !mounted) return;
+
+    setState(() => actionLoading = true);
+
+    try {
+      final result = await PlanningService.rejectPlanning(
+        planningId: planning.id,
+      );
+
+      if (!mounted) return;
+
+      final success = result['success'] == true;
+
+      showMessageDialog(
+        message: result['message']?.toString() ??
+            (success ? 'Planning rejected.' : 'Unable to reject planning.'),
+        success: success,
+      );
+
+      if (success) {
+        await loadPlanning();
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      showMessageDialog(
+        success: false,
+        message: _cleanError(e),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => actionLoading = false);
+      }
+    }
+  }
+
+  // ==========================================================
+  // PLANNING LIST
   // ==========================================================
 
   Widget buildBody() {
     if (loading) {
       return const Center(
-        child:
-            CircularProgressIndicator(),
+        child: CircularProgressIndicator(),
       );
     }
 
-    if (filteredList.isEmpty) {
+    if (planningList.isEmpty) {
       return RefreshIndicator(
         onRefresh: loadPlanning,
         child: ListView(
-          physics:
-              const AlwaysScrollableScrollPhysics(),
+          physics: const AlwaysScrollableScrollPhysics(),
           children: const [
             SizedBox(height: 100),
             Center(
               child: Text(
-                "No Planning Found",
+                'No Planning Found',
                 style: TextStyle(
-                  fontSize: 18,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),
@@ -861,43 +881,36 @@ class _PlanningScreenState extends State<PlanningScreen> {
     return RefreshIndicator(
       onRefresh: loadPlanning,
       child: ListView.builder(
-        padding:
-            const EdgeInsets.only(
-          bottom: 20,
-        ),
-        itemCount:
-            filteredList.length,
-        itemBuilder:
-            (context, index) {
-          final planning =
-              filteredList[index];
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 20),
+        itemCount: planningList.length,
+        itemBuilder: (context, index) {
+          final planning = planningList[index];
 
           return PlanningCard(
-          planning: planning,
+            planning: planning,
+            type: widget.type,
+            onPdf: () async {
+              if (planning.drawingPdf.isEmpty) {
+                Get.snackbar(
+                  'Error',
+                  'Drawing PDF Not Available',
+                );
+                return;
+              }
 
-          onPdf: () async {
-            if (planning.drawingPdf.isEmpty) {
-              Get.snackbar(
-                'Error',
-                'Drawing PDF Not Available',
+              await PlanningService.openDrawingPdf(
+                pdfUrl: planning.drawingPdf,
+                drawingNo: planning.drawingNo,
               );
-              return;
-            }
-
-            await PlanningService.openDrawingPdf(
-              pdfUrl: planning.drawingPdf,
-              drawingNo: planning.drawingNo,
-            );
-          },
-
-          onAccept: planning.isVendorDepartment && planning.isPending
-              ? () => acceptPlanning(planning)
-              : null,
-
-          onReject: planning.isVendorDepartment && planning.isPending
-              ? () => rejectPlanning(planning)
-              : null,
-        );
+            },
+            onAccept: planning.isVendorDepartment && planning.isPending
+                ? () => acceptPlanning(planning)
+                : null,
+            onReject: planning.isVendorDepartment && planning.isPending
+                ? () => rejectPlanning(planning)
+                : null,
+          );
         },
       ),
     );
@@ -909,32 +922,44 @@ class _PlanningScreenState extends State<PlanningScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final title = isDelay ? 'Delay Planning' : 'Planning';
+
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F9),
       appBar: AppBar(
         toolbarHeight: 46,
-        title: const Text(
-          "Planning",
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        title: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+          ),
         ),
-        centerTitle: false,
         elevation: 0,
         backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF263238),
+        foregroundColor: isDelay
+            ? const Color(0xFFB93825)
+            : const Color(0xFF263238),
         actions: [
           IconButton(
-            tooltip: "Download Excel",
-            visualDensity: VisualDensity.compact,
-            onPressed: downloadExcel,
-            icon: const Icon(
-              Icons.file_download_outlined,
-              color: Color(0xFF16834A),
-              size: 21,
-            ),
+            tooltip: 'Download Excel',
+            onPressed: excelLoading ? null : downloadExcel,
+            icon: excelLoading
+                ? const SizedBox(
+                    width: 19,
+                    height: 19,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    Icons.file_download_outlined,
+                    color: isDelay
+                        ? const Color(0xFFD65A36)
+                        : const Color(0xFF16834A),
+                    size: 21,
+                  ),
           ),
           IconButton(
-            tooltip: "Refresh",
-            visualDensity: VisualDensity.compact,
+            tooltip: 'Refresh',
             onPressed: loadPlanning,
             icon: const Icon(Icons.refresh, size: 20),
           ),
@@ -943,6 +968,55 @@ class _PlanningScreenState extends State<PlanningScreen> {
       ),
       body: Column(
         children: [
+          if (isDelay)
+            Container(
+              margin: const EdgeInsets.fromLTRB(10, 8, 10, 5),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 9,
+              ),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1ED),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: const Color(0xFFFFD2C5),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: Color(0xFFD7472F),
+                    size: 21,
+                  ),
+                  SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Delayed Planning',
+                          style: TextStyle(
+                            color: Color(0xFFB93825),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Review delayed items and update your planning.',
+                          style: TextStyle(
+                            color: Color(0xFF895044),
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 7, 10, 4),
             child: SizedBox(
@@ -952,7 +1026,7 @@ class _PlanningScreenState extends State<PlanningScreen> {
                 textInputAction: TextInputAction.search,
                 style: const TextStyle(fontSize: 13),
                 decoration: InputDecoration(
-                  hintText: "Search drawing, item or vendor",
+                  hintText: 'Search drawing, item or vendor',
                   hintStyle: TextStyle(
                     fontSize: 12,
                     color: Colors.grey.shade500,
@@ -978,11 +1052,15 @@ class _PlanningScreenState extends State<PlanningScreen> {
                   ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(9),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
+                    borderSide: BorderSide(
+                      color: Colors.grey.shade300,
+                    ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(9),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
+                    borderSide: BorderSide(
+                      color: Colors.grey.shade300,
+                    ),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(9),
@@ -995,13 +1073,15 @@ class _PlanningScreenState extends State<PlanningScreen> {
               ),
             ),
           ),
+
           buildFilters(),
+
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
             child: Row(
               children: [
                 Text(
-                  "${filteredList.length} records",
+                  '${planningList.length} records',
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -1013,11 +1093,14 @@ class _PlanningScreenState extends State<PlanningScreen> {
                   const SizedBox(
                     width: 13,
                     height: 13,
-                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                    ),
                   ),
               ],
             ),
           ),
+
           Expanded(child: buildBody()),
         ],
       ),
@@ -1030,13 +1113,12 @@ class _PlanningScreenState extends State<PlanningScreen> {
 
   @override
   void dispose() {
-    searchController
-        .removeListener(
-      _onSearchChanged,
-    );
+    _requestId++;
 
-    searchController
-        .dispose();
+    _searchDebounce?.cancel();
+
+    searchController.removeListener(_onSearchChanged);
+    searchController.dispose();
 
     super.dispose();
   }

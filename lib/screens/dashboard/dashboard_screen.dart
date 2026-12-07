@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-
+import 'package:intl/intl.dart';
 import '../../services/auth_service.dart';
 import '../../services/dashboard_service.dart';
 import '../../services/notification_api.dart';
@@ -10,6 +10,7 @@ import '../chat/chat_bot_screen.dart';
 import '../dispatch/dispatch_screen.dart';
 import '../jobwork/job_work_screen.dart';
 import '../planning/planning_screen.dart';
+import '../planning/planning_delay_screen.dart';
 import '../purchase_orders/purchase_order_screen.dart';
 import '../ready_items/ready_stock_screen.dart';
 import 'notification_screen.dart';
@@ -53,6 +54,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int newPurchase = 0;
   int pendingPurchase = 0;
   int completedPurchase = 0;
+
+  int mostUrgentItems = 0;
+  int urgentItems = 0;
+  int veryHighItems = 0;
+  int highItems = 0;
+
+  int mostUrgentQty = 0;
+  int urgentQty = 0;
+  int veryHighQty = 0;
+  int highQty = 0;
 
   bool isLoading = true;
   bool isRefreshing = false;
@@ -130,33 +141,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> loadDashboard() async {
-    final data = await DashboardService.getDashboard(vendorCode);
+  final results = await Future.wait([
+    DashboardService.getDashboard(vendorCode),
+    DashboardService.getDelayPrioritySummary(vendorCode),
+  ]);
 
-    if (!mounted) {
-      return;
-    }
+  if (!mounted) return;
 
-    setState(() {
-      assigned = data['assigned'] ?? 0;
-      accepted = data['accepted'] ?? 0;
-      inProcess = data['in_process'] ?? 0;
-      partialCompleted = data['partial_completed'] ?? 0;
-      completed = data['completed'] ?? 0;
+  final data = results[0];
+  final priorityData = results[1];
 
-      planning = data['planning'] ?? 0;
-      purchase = data['purchase'] ?? 0;
-      readyStock = data['ready_stock'] ?? 0;
-      dispatch = data['dispatch'] ?? 0;
-      payment = data['payment'] ?? 0;
-
-      todayTask = data['today_task'] ?? 0;
-      todayDispatch = data['today_delivery'] ?? 0;
-
-      newPurchase = data['new_purchase'] ?? 0;
-      pendingPurchase = data['pending_purchase'] ?? 0;
-      completedPurchase = data['completed_purchase'] ?? 0;
-    });
+  int toInt(dynamic value) {
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
   }
+
+  setState(() {
+    // Job Work
+    assigned = toInt(data['assigned']);
+    accepted = toInt(data['accepted']);
+    inProcess = toInt(data['in_process']);
+    partialCompleted = toInt(data['partial_completed']);
+    completed = toInt(data['completed']);
+
+    // Dashboard
+    planning = toInt(data['planning']);
+    purchase = toInt(data['purchase']);
+    readyStock = toInt(data['ready_stock']);
+    dispatch = toInt(data['dispatch']);
+    payment = toInt(data['payment']);
+
+    todayTask = toInt(data['today_task']);
+    todayDispatch = toInt(data['today_delivery']);
+
+    // Purchase Orders
+    newPurchase = toInt(data['new_purchase']);
+    pendingPurchase = toInt(data['pending_purchase']);
+    completedPurchase = toInt(data['completed_purchase']);
+
+    // Delay Planning Priority - Items
+    mostUrgentItems = toInt(priorityData['most_urgent_items']);
+    urgentItems = toInt(priorityData['urgent_items']);
+    veryHighItems = toInt(priorityData['very_high_items']);
+    highItems = toInt(priorityData['high_items']);
+
+    // Delay Planning Priority - Quantity
+    mostUrgentQty = toInt(priorityData['most_urgent_qty']);
+    urgentQty = toInt(priorityData['urgent_qty']);
+    veryHighQty = toInt(priorityData['very_high_qty']);
+    highQty = toInt(priorityData['high_qty']);
+  });
+}
 
   Future<void> _open(Widget page) async {
     await Get.to(() => page);
@@ -242,6 +277,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
               'Your latest work summary',
             ),
             const SizedBox(height: 8),
+
+            _summaryPanel(
+              title: 'Delay Planning Priority',
+              icon: Icons.warning_amber_rounded,
+              color: const Color(0xFFD9534F),
+              values: [
+                _Metric(
+                  'Most Urgent',
+                  mostUrgentItems,
+                  quantity: mostUrgentQty,
+                  onTap: () => Get.to(
+                    () => const PlanningDelayScreen(priority: 'Most Urgent'),
+                  ),
+                ),
+                _Metric(
+                  'Urgent',
+                  urgentItems,
+                  quantity: urgentQty,
+                  onTap: () => Get.to(
+                    () => const PlanningDelayScreen(priority: 'Urgent'),
+                  ),
+                ),
+                _Metric(
+                  'Very High',
+                  veryHighItems,
+                  quantity: veryHighQty,
+                  onTap: () => Get.to(
+                    () => const PlanningDelayScreen(priority: 'Very High'),
+                  ),
+                ),
+                _Metric(
+                  'High',
+                  highItems,
+                  quantity: highQty,
+                  onTap: () => Get.to(
+                    () => const PlanningDelayScreen(priority: 'High'),
+                  ),
+                ),
+              ],
+              onTap: () => Get.to(
+                () => const PlanningDelayScreen(),
+              ),
+            ),
+
+            const SizedBox(height: 9),
 
             _summaryPanel(
               title: 'Job Work',
@@ -420,6 +500,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         () => _open(const PlanningScreen()),
       ),
       _DashboardItem(
+        'Delay Planning',
+        mostUrgentItems + urgentItems + veryHighItems + highItems,
+        Icons.warning_amber_rounded,
+        const Color(0xFFD9534F),
+        () => _open(const PlanningDelayScreen()),
+      ),
+      _DashboardItem(
         'Job Work',
         assigned,
         Icons.assignment_outlined,
@@ -530,6 +617,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Icons.calendar_month_outlined,
         const Color(0xFF6755C8),
         () => _open(const PlanningScreen()),
+      ),
+      _ModuleItem(
+        'Delay Planning',
+        Icons.warning_amber_rounded,
+        const Color(0xFFD9534F),
+        () => _open(const PlanningDelayScreen()),
       ),
       _ModuleItem(
         'Purchase Orders',
@@ -668,46 +761,80 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(
                 children: List.generate(values.length, (index) {
                   final metric = values[index];
+                  final isMostUrgent = metric.title == 'Most Urgent';
 
                   return Expanded(
+                  child: InkWell(
+                    onTap: metric.onTap ?? onTap,
+                    borderRadius: BorderRadius.circular(8),
                     child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 2),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 3,
+                        vertical: 7,
                       ),
                       decoration: BoxDecoration(
-                        border: index == 0
-                            ? null
-                            : const Border(
-                                left: BorderSide(
-                                  color: Color(0xFFEAEFF5),
-                                ),
-                              ),
+                        color: isMostUrgent
+                            ? const Color(0xFFFFEEEE)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                        border: isMostUrgent
+                            ? Border.all(color: const Color(0xFFFFCACA))
+                            : null,
                       ),
                       child: Column(
                         children: [
                           Text(
                             '${metric.value}',
                             style: TextStyle(
-                              color: color,
+                              color: isMostUrgent
+                                  ? const Color(0xFFD92D20)
+                                  : color,
                               fontSize: 17,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 2),
+                          const Text(
+                            'Items',
+                            style: TextStyle(
+                              color: _muted,
+                              fontSize: 9,
+                            ),
+                          ),
+                          if (metric.quantity != null) ...[
+                            const SizedBox(height: 5),
+                            Text(
+                              'Qty ${NumberFormat('#,##,###', 'en_IN').format(metric.quantity)}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: isMostUrgent
+                                    ? const Color(0xFFD92D20)
+                                    : _ink,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 4),
                           Text(
                             metric.title,
                             textAlign: TextAlign.center,
                             maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: _muted,
+                            style: TextStyle(
+                              color: isMostUrgent
+                                  ? const Color(0xFFD92D20)
+                                  : _muted,
                               fontSize: 9,
-                              height: 1.1,
+                              fontWeight: isMostUrgent
+                                  ? FontWeight.w800
+                                  : FontWeight.normal,
                             ),
                           ),
                         ],
                       ),
                     ),
+                  ),
                   );
                 }),
               ),
@@ -772,6 +899,13 @@ class _ModuleItem {
 class _Metric {
   final String title;
   final int value;
+  final int? quantity;
+  final VoidCallback? onTap;
 
-  const _Metric(this.title, this.value);
+  const _Metric(
+    this.title,
+    this.value, {
+    this.quantity,
+    this.onTap,
+  });
 }

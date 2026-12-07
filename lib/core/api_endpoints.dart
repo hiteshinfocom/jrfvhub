@@ -39,6 +39,10 @@ class ApiEndpoints {
 
   static const String planningExcel = '/planning/excel';
 
+  static const String planningDelayPrioritySummary =
+      '/planning/delay-priority-summary';
+
+
   // ==========================================================
   // JOB WORK
   // ==========================================================

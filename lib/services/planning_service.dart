@@ -17,74 +17,189 @@ class PlanningService {
   static final ApiClient _api = ApiClient();
 
   // ==========================================================
-  // GET PLANNING
+  // COMMON HELPERS
   // ==========================================================
 
-  static Future<List<PlanningModel>> getPlanning({
-  String search = '',
-  String status = 'All',
-  String month = '',
-  String week = '',
-}) async {
-  try {
-    final queryParameters = <String, dynamic>{};
+  static String _normalizeType(String type) {
+    return type.trim().toLowerCase() == 'delay'
+        ? 'delay'
+        : 'regular';
+  }
+
+  static Map<String, dynamic> _buildQueryParameters({
+    String search = '',
+    String status = 'All',
+    String month = '',
+    String week = '',
+    String priority = '',
+    String type = 'regular',
+  }) {
+    final query = <String, dynamic>{
+      'type': _normalizeType(type),
+    };
 
     if (search.trim().isNotEmpty) {
-      queryParameters['search'] = search.trim();
+      query['search'] = search.trim();
     }
 
     if (status.trim().isNotEmpty &&
         status.trim().toLowerCase() != 'all') {
-      queryParameters['status'] = status.trim();
+      query['status'] = status.trim();
     }
 
     if (month.trim().isNotEmpty) {
-      queryParameters['month'] = month.trim();
+      query['month'] = month.trim();
     }
 
     if (week.trim().isNotEmpty) {
-      queryParameters['week'] = week.trim();
+      query['week'] = week.trim();
     }
 
-    final response = await _api.get(
-      ApiEndpoints.planning,
-      queryParameters: queryParameters.isEmpty
-          ? null
-          : queryParameters,
-    );
+    if (priority.trim().isNotEmpty &&
+        priority.trim().toLowerCase() != 'all') {
+      query['priority'] = priority.trim();
+    }
 
-    final data = response.data;
+    return query;
+  }
 
-    if (data is Map<String, dynamic>) {
-      if (data['success'] != true) {
-        debugPrint(
-          'GET PLANNING FAILED: ${data['message']}',
+  static bool _isSuccess(dynamic value) {
+    return value == true ||
+        value == 1 ||
+        value?.toString().toLowerCase() == 'true' ||
+        value?.toString() == '1';
+  }
+
+  static String _getErrorMessage(dynamic error) {
+    try {
+      dynamic responseData;
+
+      try {
+        responseData = error.response?.data;
+      } catch (_) {}
+
+      if (responseData is Map) {
+        final message = responseData['message'] ??
+            responseData['error'];
+
+        if (message != null &&
+            message.toString().trim().isNotEmpty) {
+          return message.toString().trim();
+        }
+      }
+
+      String errorType = '';
+      String errorMessage = '';
+
+      try {
+        errorType = error.type.toString();
+      } catch (_) {}
+
+      try {
+        errorMessage = error.message?.toString() ?? '';
+      } catch (_) {}
+
+      if (errorType.contains('connectionTimeout')) {
+        return 'Connection timeout. Please try again.';
+      }
+
+      if (errorType.contains('sendTimeout')) {
+        return 'Request timeout. Please try again.';
+      }
+
+      if (errorType.contains('receiveTimeout')) {
+        return 'Server response timeout. Please try again.';
+      }
+
+      if (errorType.contains('connectionError')) {
+        return 'Unable to connect to server. Check your internet connection.';
+      }
+
+      if (error is SocketException) {
+        return 'Network connection unavailable.';
+      }
+
+      if (errorMessage.isNotEmpty) {
+        return errorMessage;
+      }
+
+      final result = error.toString();
+
+      return result.startsWith('Exception: ')
+          ? result.substring('Exception: '.length)
+          : result;
+    } catch (_) {
+      return error.toString();
+    }
+  }
+
+  static Map<String, dynamic> _parseApiResponse(dynamic responseData) {
+    if (responseData is! Map) {
+      throw Exception('Invalid server response.');
+    }
+
+    return Map<String, dynamic>.from(responseData);
+  }
+
+  // ==========================================================
+  // GET PLANNING
+  // ==========================================================
+
+  static Future<List<PlanningModel>> getPlanning({
+    String search = '',
+    String status = 'All',
+    String month = '',
+    String week = '',
+    String priority = '',
+    String type = 'regular',
+  }) async {
+    try {
+      final queryParameters = _buildQueryParameters(
+        search: search,
+        status: status,
+        month: month,
+        week: week,
+        priority: priority,
+        type: type,
+      );
+
+      final response = await _api.get(
+        ApiEndpoints.planning,
+        queryParameters: queryParameters,
+      );
+
+      final data = _parseApiResponse(response.data);
+
+      if (!_isSuccess(data['success'])) {
+        throw Exception(
+          data['message']?.toString() ??
+              'Unable to load planning.',
         );
-        return [];
       }
 
       final result = data['data'];
 
-      if (result is List) {
-        return result
-            .map(
-              (e) => PlanningModel.fromJson(
-                Map<String, dynamic>.from(e),
-              ),
-            )
-            .toList();
+      if (result == null) return [];
+
+      if (result is! List) {
+        throw Exception('Invalid planning data format.');
       }
+
+      return result.map((item) {
+        if (item is! Map) {
+          throw Exception('Invalid planning record.');
+        }
+
+        return PlanningModel.fromJson(
+          Map<String, dynamic>.from(item),
+        );
+      }).toList();
+    } catch (e, stackTrace) {
+      debugPrint('GET PLANNING ERROR: ${_getErrorMessage(e)}');
+      debugPrintStack(stackTrace: stackTrace);
+      rethrow;
     }
-
-    return [];
-  } catch (e) {
-    debugPrint(
-      'GET PLANNING ERROR: $e',
-    );
-
-    return [];
   }
-}
 
   // ==========================================================
   // ACCEPT PLANNING
@@ -97,37 +212,30 @@ class PlanningService {
     required bool isExtended,
   }) async {
     try {
+      if (planningId <= 0) {
+        throw Exception('Invalid planning ID.');
+      }
+
+      if (completionDate.trim().isEmpty) {
+        throw Exception('Please select completion date.');
+      }
+
       final response = await _api.post(
         ApiEndpoints.planningAccept,
         data: {
           'id': planningId,
-          'completion_date': completionDate,
-          'reason': reason,
-
-          // Keep this because your existing Flutter flow
-          // may still use this value.
-          'is_extended': isExtended ? '1' : '0',
+          'completion_date': completionDate.trim(),
+          'reason': reason.trim(),
         },
       );
 
-      if (response.data is Map<String, dynamic>) {
-        return Map<String, dynamic>.from(
-          response.data,
-        );
-      }
-
-      return {
-        'success': false,
-        'message': 'Invalid server response',
-      };
+      return _parseApiResponse(response.data);
     } catch (e) {
-      debugPrint(
-        'ACCEPT PLANNING ERROR: $e',
-      );
+      debugPrint('ACCEPT PLANNING ERROR: ${_getErrorMessage(e)}');
 
       return {
         'success': false,
-        'message': e.toString(),
+        'message': _getErrorMessage(e),
       };
     }
   }
@@ -140,6 +248,10 @@ class PlanningService {
     required int planningId,
   }) async {
     try {
+      if (planningId <= 0) {
+        throw Exception('Invalid planning ID.');
+      }
+
       final response = await _api.post(
         ApiEndpoints.planningReject,
         data: {
@@ -147,24 +259,13 @@ class PlanningService {
         },
       );
 
-      if (response.data is Map<String, dynamic>) {
-        return Map<String, dynamic>.from(
-          response.data,
-        );
-      }
-
-      return {
-        'success': false,
-        'message': 'Invalid server response',
-      };
+      return _parseApiResponse(response.data);
     } catch (e) {
-      debugPrint(
-        'REJECT PLANNING ERROR: $e',
-      );
+      debugPrint('REJECT PLANNING ERROR: ${_getErrorMessage(e)}');
 
       return {
         'success': false,
-        'message': e.toString(),
+        'message': _getErrorMessage(e),
       };
     }
   }
@@ -173,46 +274,96 @@ class PlanningService {
   // DOWNLOAD PLANNING EXCEL
   // ==========================================================
 
-  static Future<String> downloadExcel() async {
-    final tempDir = await getTemporaryDirectory();
-
-    final now = DateFormat(
-      'yyyyMMdd_HHmmss',
-    ).format(DateTime.now());
-
-    final fileName =
-        'Planning_$now.xlsx';
-
-    final tempFile =
-        '${tempDir.path}/$fileName';
+  static Future<String> downloadExcel({
+    String type = 'regular',
+    String search = '',
+    String status = 'All',
+    String month = '',
+    String week = '',
+    String priority = '',
+  }) async {
+    String? tempFile;
 
     try {
+      final normalizedType = _normalizeType(type);
+
+      // Delay Excel requires a specific priority.
+      if (normalizedType == 'delay' &&
+          (priority.trim().isEmpty ||
+              priority.trim().toLowerCase() == 'all')) {
+        throw Exception(
+          'Please select a delay priority before downloading Excel.',
+        );
+      }
+
+      final tempDir = await getTemporaryDirectory();
+
+      final now = DateFormat('yyyyMMdd_HHmmss')
+          .format(DateTime.now());
+
+      final safePriority = priority
+          .trim()
+          .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+
+      final prefix = normalizedType == 'delay'
+          ? 'Delay_Planning_$safePriority'
+          : 'Planning';
+
+      final fileName = '${prefix}_$now.xlsx';
+
+      tempFile = '${tempDir.path}/$fileName';
+
+      final queryParameters = _buildQueryParameters(
+        type: normalizedType,
+        search: search,
+        status: status,
+        month: month,
+        week: week,
+        priority: priority,
+      );
+
       await _api.download(
         ApiEndpoints.planningExcel,
         tempFile,
+        queryParameters: queryParameters,
       );
 
-      final savedPath =
-          await FlutterFileDialog.saveFile(
+      final file = File(tempFile);
+
+      if (!await file.exists() || await file.length() == 0) {
+        throw Exception('Excel file is empty or unavailable.');
+      }
+
+      final savedPath = await FlutterFileDialog.saveFile(
         params: SaveFileDialogParams(
           sourceFilePath: tempFile,
           fileName: fileName,
         ),
       );
 
-      if (savedPath == null) {
-        throw Exception(
-          'Download cancelled.',
-        );
+      if (savedPath == null || savedPath.trim().isEmpty) {
+        throw Exception('Download cancelled.');
       }
 
       await OpenFilex.open(savedPath);
 
       return savedPath;
     } catch (e) {
-      throw Exception(
-        'Excel download failed: $e',
-      );
+      debugPrint('EXCEL DOWNLOAD ERROR: ${_getErrorMessage(e)}');
+
+      throw Exception(_getErrorMessage(e));
+    } finally {
+      if (tempFile != null) {
+        try {
+          final file = File(tempFile);
+
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } catch (e) {
+          debugPrint('TEMP FILE CLEANUP ERROR: $e');
+        }
+      }
     }
   }
 
@@ -224,13 +375,15 @@ class PlanningService {
     required String pdfUrl,
     required String drawingNo,
   }) async {
-    if (pdfUrl.isEmpty) {
-      Get.snackbar(
-        'Error',
-        'PDF not available',
-      );
+    if (pdfUrl.trim().isEmpty) {
+      Get.snackbar('Error', 'PDF not available');
       return;
     }
+
+    final safeDrawingNo = drawingNo.trim().replaceAll(
+      RegExp(r'[\\/:*?"<>|]'),
+      '_',
+    );
 
     Get.dialog(
       const Center(
@@ -240,43 +393,33 @@ class PlanningService {
     );
 
     try {
-      final tempDir =
-          await getTemporaryDirectory();
+      final tempDir = await getTemporaryDirectory();
 
-      final safeDrawingNo =
-          drawingNo.replaceAll(
-        RegExp(r'[\\/:*?"<>|]'),
-        '_',
-      );
+      final fileName = safeDrawingNo.isEmpty
+          ? 'drawing_${DateTime.now().millisecondsSinceEpoch}'
+          : safeDrawingNo;
 
-      final filePath =
-          '${tempDir.path}/$safeDrawingNo.pdf';
+      final filePath = '${tempDir.path}/$fileName.pdf';
 
       await _api.download(
-        pdfUrl,
+        pdfUrl.trim(),
         filePath,
       );
+
+      final file = File(filePath);
+
+      if (!await file.exists() || await file.length() == 0) {
+        throw Exception('PDF download failed.');
+      }
 
       if (Get.isDialogOpen ?? false) {
         Get.back();
       }
 
-      final file = File(filePath);
-
-      if (!await file.exists()) {
-        throw Exception(
-          'PDF download failed.',
-        );
-      }
-
-      final result =
-          await OpenFilex.open(filePath);
+      final result = await OpenFilex.open(filePath);
 
       if (result.type != ResultType.done) {
-        Get.snackbar(
-          'Error',
-          result.message,
-        );
+        Get.snackbar('Error', result.message);
       }
     } catch (e) {
       if (Get.isDialogOpen ?? false) {
@@ -285,7 +428,7 @@ class PlanningService {
 
       Get.snackbar(
         'Download Failed',
-        e.toString(),
+        _getErrorMessage(e),
       );
     }
   }
