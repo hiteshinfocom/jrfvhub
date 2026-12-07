@@ -1,3 +1,4 @@
+
 name: JRF VHub iOS Release
 
 on:
@@ -62,6 +63,25 @@ jobs:
       - name: Install Flutter Dependencies
         run: flutter pub get
 
+      - name: Read App Version
+        run: |
+          VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '"' | tr -d "'")
+          echo "Pubspec version: $VERSION"
+
+          BUILD_NAME="${VERSION%%+*}"
+          BUILD_NUMBER="${VERSION##*+}"
+
+          if [ "$BUILD_NAME" = "$BUILD_NUMBER" ]; then
+            echo "ERROR: Build number missing in pubspec.yaml"
+            exit 1
+          fi
+
+          echo "APP_VERSION=$BUILD_NAME" >> "$GITHUB_ENV"
+          echo "APP_BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+
+          echo "App Version: $BUILD_NAME"
+          echo "Build Number: $BUILD_NUMBER"
+
       - name: Create Export Options
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
@@ -86,16 +106,39 @@ jobs:
 
       - name: Build iOS IPA
         run: |
+          flutter clean
+          flutter pub get
+
           flutter build ipa \
             --release \
-            --build-name=0.1.1 \
-            --build-number=16 \
+            --build-name="$APP_VERSION" \
+            --build-number="$APP_BUILD_NUMBER" \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
 
-      - name: Find IPA
+      - name: Verify IPA Version
         run: |
+          set -e
+
           IPA_PATH=$(find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit)
+
           test -n "$IPA_PATH"
+
+          mkdir -p "$RUNNER_TEMP/ipa_check"
+          unzip -q "$IPA_PATH" -d "$RUNNER_TEMP/ipa_check"
+
+          INFO_PLIST="$RUNNER_TEMP/ipa_check/Payload/Runner.app/Info.plist"
+
+          ACTUAL_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST")
+          ACTUAL_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$INFO_PLIST")
+
+          echo "IPA Version: $ACTUAL_VERSION"
+          echo "IPA Build Number: $ACTUAL_BUILD"
+
+          test "$ACTUAL_VERSION" = "$APP_VERSION"
+          test "$ACTUAL_BUILD" = "$APP_BUILD_NUMBER"
+
+          echo "IPA version verification successful."
+
           echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
 
       - name: Upload to TestFlight
@@ -105,4 +148,4 @@ jobs:
           issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
           api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
           api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
-          wait-for-processing: 'false'
+          wait-for-processing: false
