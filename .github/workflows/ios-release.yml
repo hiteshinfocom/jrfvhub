@@ -1,4 +1,3 @@
-
 name: JRF VHub iOS Release
 
 on:
@@ -9,12 +8,14 @@ permissions:
 
 jobs:
   build-and-upload:
-    runs-on: macos-latest
+    runs-on: xcode-27
 
     steps:
+      # 1. Checkout
       - name: Checkout Repository
         uses: actions/checkout@v5
 
+      # 2. Setup Flutter
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -22,33 +23,170 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Check Xcode
-        run: xcodebuild -version
+      # 3. Check Xcode and iOS SDK
+      - name: Check Xcode and iOS SDK
+        run: |
+          set -e
 
+          xcodebuild -version
+
+          XCODE_VERSION=$(xcodebuild -version | awk '/Xcode/ {print $2}')
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+
+          echo "Xcode Version: $XCODE_VERSION"
+          echo "iOS SDK Version: $SDK_VERSION"
+
+          XCODE_MAJOR=$(echo "$XCODE_VERSION" | cut -d. -f1)
+          SDK_MAJOR=$(echo "$SDK_VERSION" | cut -d. -f1)
+
+          if [ "$XCODE_MAJOR" -lt 27 ]; then
+            echo "ERROR: Xcode 27 or later is required."
+            exit 1
+          fi
+
+          if [ "$SDK_MAJOR" -lt 27 ]; then
+            echo "ERROR: iOS SDK 27 or later is required."
+            exit 1
+          fi
+
+          echo "Xcode and iOS SDK verification successful."
+
+      # 4. Generate Podfile without regenerating the existing iOS project
+      - name: Generate iOS Podfile
+        run: |
+          set -e
+
+          if [ ! -f ios/Podfile ]; then
+            flutter create \
+              --platforms=ios \
+              --project-name=jrfvhub \
+              "$RUNNER_TEMP/podfile_template"
+
+            cp "$RUNNER_TEMP/podfile_template/ios/Podfile" ios/Podfile
+          fi
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("ios/Podfile")
+          text = path.read_text()
+
+          text, count = re.subn(
+              r"^\s*platform\s*:ios\s*,\s*['\"][^'\"]+['\"]",
+              "platform :ios, '15.0'",
+              text,
+              count=1,
+              flags=re.MULTILINE
+          )
+
+          if count == 0:
+              text = "platform :ios, '15.0'\n" + text
+
+          path.write_text(text)
+          print("Podfile ready for iOS 15.0")
+          PY
+
+      # 5. Verify iOS Deployment Target
+      - name: Verify iOS Deployment Target
+        run: |
+          set -e
+
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          podfile = Path("ios/Podfile")
+          project = Path("ios/Runner.xcodeproj/project.pbxproj")
+
+          if not podfile.exists() or not project.exists():
+              raise SystemExit("ERROR: iOS project files not found.")
+
+          pod_text = podfile.read_text()
+
+          match = re.search(
+              r"platform\s*:\s*ios\s*,\s*['\"]([0-9.]+)['\"]",
+              pod_text
+          )
+
+          if not match:
+              raise SystemExit("ERROR: Podfile platform not found.")
+
+          pod_target = float(match.group(1))
+
+          if pod_target < 15.0:
+              raise SystemExit(
+                  f"ERROR: Podfile target is {pod_target}. Minimum is 15.0."
+              )
+
+          project_text = project.read_text()
+
+          targets = re.findall(
+              r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*([0-9.]+)\s*;",
+              project_text
+          )
+
+          if not targets:
+              raise SystemExit("ERROR: Deployment target not found.")
+
+          low_targets = [
+              value for value in targets
+              if float(value) < 15.0
+          ]
+
+          if low_targets:
+              raise SystemExit(
+                  "ERROR: Project targets below 15.0: "
+                  + ", ".join(low_targets)
+              )
+
+          print("Podfile target:", pod_target)
+          print("Project targets:", ", ".join(targets))
+          print("Deployment target verification successful.")
+          PY
+
+      # 6. Import Apple Distribution Certificate
       - name: Import Apple Distribution Certificate
         uses: Apple-Actions/import-codesign-certs@v7
         with:
           p12-file-base64: ${{ secrets.APPSTORE_CERTIFICATES_FILE_BASE64 }}
           p12-password: ${{ secrets.APPSTORE_CERTIFICATES_PASSWORD }}
 
+      # 7. Install Provisioning Profile
       - name: Install Provisioning Profile
         env:
           PROFILE_BASE64: ${{ secrets.APPSTORE_PROVISIONING_PROFILE_BASE64 }}
         run: |
           set -e
 
-          PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$PROFILE_DIR"
 
           PROFILE_PATH="$RUNNER_TEMP/JRF_VHub.mobileprovision"
 
           echo "$PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
 
-          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/profile.plist"
+          security cms -D \
+            -i "$PROFILE_PATH" \
+            > "$RUNNER_TEMP/profile.plist"
 
-          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/profile.plist")
-          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$RUNNER_TEMP/profile.plist")
-          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$RUNNER_TEMP/profile.plist")
+          PROFILE_UUID=$(
+            /usr/libexec/PlistBuddy \
+            -c "Print UUID" \
+            "$RUNNER_TEMP/profile.plist"
+          )
+
+          PROFILE_NAME=$(
+            /usr/libexec/PlistBuddy \
+            -c "Print Name" \
+            "$RUNNER_TEMP/profile.plist"
+          )
+
+          APP_ID=$(
+            /usr/libexec/PlistBuddy \
+            -c "Print :Entitlements:application-identifier" \
+            "$RUNNER_TEMP/profile.plist"
+          )
 
           echo "Profile: $PROFILE_NAME"
           echo "App ID: $APP_ID"
@@ -60,21 +198,30 @@ jobs:
 
           echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
 
-      - name: Install Flutter Dependencies
-        run: flutter pub get
+          echo "Provisioning profile installed successfully."
 
+      # 8. Install Flutter Dependencies
+      - name: Install Flutter Dependencies
+        run: |
+          set -e
+          flutter pub get
+
+      # 9. Read App Version
       - name: Read App Version
         run: |
+          set -e
+
           VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '"' | tr -d "'")
+
           echo "Pubspec version: $VERSION"
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]; then
+            echo "ERROR: Invalid version format in pubspec.yaml."
+            exit 1
+          fi
 
           BUILD_NAME="${VERSION%%+*}"
           BUILD_NUMBER="${VERSION##*+}"
-
-          if [ "$BUILD_NAME" = "$BUILD_NUMBER" ]; then
-            echo "ERROR: Build number missing in pubspec.yaml"
-            exit 1
-          fi
 
           echo "APP_VERSION=$BUILD_NAME" >> "$GITHUB_ENV"
           echo "APP_BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
@@ -82,8 +229,11 @@ jobs:
           echo "App Version: $BUILD_NAME"
           echo "Build Number: $BUILD_NUMBER"
 
+      # 10. Create Export Options
       - name: Create Export Options
         run: |
+          set -e
+
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -104,10 +254,19 @@ jobs:
           </plist>
           PLIST
 
+          plutil -lint "$RUNNER_TEMP/ExportOptions.plist"
+
+      # 11. Build iOS IPA
       - name: Build iOS IPA
         run: |
+          set -e
+
           flutter clean
           flutter pub get
+
+          cd ios
+          pod install
+          cd ..
 
           flutter build ipa \
             --release \
@@ -115,32 +274,57 @@ jobs:
             --build-number="$APP_BUILD_NUMBER" \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
 
-      - name: Verify IPA Version
+      # 12. Verify IPA Version and Deployment Target
+      - name: Verify IPA Version and Deployment Target
         run: |
           set -e
 
           IPA_PATH=$(find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit)
 
-          test -n "$IPA_PATH"
+          if [ -z "$IPA_PATH" ]; then
+            echo "ERROR: IPA file not found."
+            exit 1
+          fi
 
           mkdir -p "$RUNNER_TEMP/ipa_check"
           unzip -q "$IPA_PATH" -d "$RUNNER_TEMP/ipa_check"
 
           INFO_PLIST="$RUNNER_TEMP/ipa_check/Payload/Runner.app/Info.plist"
 
-          ACTUAL_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO_PLIST")
-          ACTUAL_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$INFO_PLIST")
+          ACTUAL_VERSION=$(
+            /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleShortVersionString" \
+            "$INFO_PLIST"
+          )
+
+          ACTUAL_BUILD=$(
+            /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleVersion" \
+            "$INFO_PLIST"
+          )
+
+          ACTUAL_TARGET=$(
+            /usr/libexec/PlistBuddy \
+            -c "Print :MinimumOSVersion" \
+            "$INFO_PLIST"
+          )
 
           echo "IPA Version: $ACTUAL_VERSION"
           echo "IPA Build Number: $ACTUAL_BUILD"
+          echo "IPA Minimum iOS Version: $ACTUAL_TARGET"
 
           test "$ACTUAL_VERSION" = "$APP_VERSION"
           test "$ACTUAL_BUILD" = "$APP_BUILD_NUMBER"
 
-          echo "IPA version verification successful."
+          python3 -c "import sys; sys.exit(0 if float('$ACTUAL_TARGET') >= 15.0 else 1)" || {
+            echo "ERROR: IPA minimum iOS version is below 15.0."
+            exit 1
+          }
 
+          echo "IPA verification successful."
           echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
 
+      # 13. Upload to TestFlight
       - name: Upload to TestFlight
         uses: Apple-Actions/upload-testflight-build@v5
         with:
