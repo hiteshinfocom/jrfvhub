@@ -62,7 +62,18 @@ jobs:
               --project-name=jrfvhub \
               "$RUNNER_TEMP/podfile_template"
 
-            cp "$RUNNER_TEMP/podfile_template/ios/Podfile" ios/Podfile
+            PODFILE_TEMPLATE=$(find "$RUNNER_TEMP/podfile_template" \
+            -type f -name "Podfile" -print -quit)
+
+          if [ -z "$PODFILE_TEMPLATE" ]; then
+            echo "ERROR: Flutter did not generate a Podfile."
+            echo "Temporary project contents:"
+            find "$RUNNER_TEMP/podfile_template" -maxdepth 3 -print
+            exit 1
+          fi
+
+          echo "Found Podfile: $PODFILE_TEMPLATE"
+          cp "$PODFILE_TEMPLATE" ios/Podfile
           fi
 
           python3 - <<'PY'
