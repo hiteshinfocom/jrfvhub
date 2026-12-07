@@ -1,3 +1,4 @@
+
 name: JRF VHub iOS Release
 
 on:
@@ -51,52 +52,66 @@ jobs:
 
           echo "Xcode and iOS SDK verification successful."
 
-      # 4. Generate Podfile without regenerating the existing iOS project
+      # 4. Generate iOS Podfile
       - name: Generate iOS Podfile
         run: |
           set -e
 
-          if [ ! -f ios/Podfile ]; then
-            flutter create \
-              --platforms=ios \
-              --project-name=jrfvhub \
-              "$RUNNER_TEMP/podfile_template"
+          flutter pub get
 
-            PODFILE_TEMPLATE=$(find "$RUNNER_TEMP/podfile_template" \
-            -type f -name "Podfile" -print -quit)
+          cat > ios/Podfile <<'PODFILE'
+          platform :ios, '15.0'
 
-          if [ -z "$PODFILE_TEMPLATE" ]; then
-            echo "ERROR: Flutter did not generate a Podfile."
-            echo "Temporary project contents:"
-            find "$RUNNER_TEMP/podfile_template" -maxdepth 3 -print
-            exit 1
-          fi
+          ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
-          echo "Found Podfile: $PODFILE_TEMPLATE"
-          cp "$PODFILE_TEMPLATE" ios/Podfile
-          fi
+          project 'Runner', {
+            'Debug' => :debug,
+            'Profile' => :release,
+            'Release' => :release,
+          }
 
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          def flutter_root
+            generated_xcode_build_settings_path = File.expand_path(
+              File.join('..', 'Flutter', 'Generated.xcconfig'),
+              __FILE__
+            )
 
-          path = Path("ios/Podfile")
-          text = path.read_text()
+            unless File.exist?(generated_xcode_build_settings_path)
+              raise "#{generated_xcode_build_settings_path} must exist. Run flutter pub get first"
+            end
 
-          text, count = re.subn(
-              r"^\s*platform\s*:ios\s*,\s*['\"][^'\"]+['\"]",
-              "platform :ios, '15.0'",
-              text,
-              count=1,
-              flags=re.MULTILINE
+            File.foreach(generated_xcode_build_settings_path) do |line|
+              matches = line.match(/FLUTTER_ROOT\=(.*)/)
+              return matches[1].strip if matches
+            end
+
+            raise "FLUTTER_ROOT not found in Generated.xcconfig"
+          end
+
+          require File.expand_path(
+            File.join('packages', 'flutter_tools', 'bin', 'podhelper'),
+            flutter_root
           )
 
-          if count == 0:
-              text = "platform :ios, '15.0'\n" + text
+          flutter_ios_podfile_setup
 
-          path.write_text(text)
-          print("Podfile ready for iOS 15.0")
-          PY
+          target 'Runner' do
+            flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+
+            target 'RunnerTests' do
+              inherit! :search_paths
+            end
+          end
+
+          post_install do |installer|
+            installer.pods_project.targets.each do |target|
+              flutter_additional_ios_build_settings(target)
+            end
+          end
+          PODFILE
+
+          echo "Podfile created successfully."
+          cat ios/Podfile
 
       # 5. Verify iOS Deployment Target
       - name: Verify iOS Deployment Target
@@ -126,9 +141,7 @@ jobs:
           pod_target = float(match.group(1))
 
           if pod_target < 15.0:
-              raise SystemExit(
-                  f"ERROR: Podfile target is {pod_target}. Minimum is 15.0."
-              )
+              raise SystemExit(f"ERROR: Podfile target is {pod_target}.")
 
           project_text = project.read_text()
 
