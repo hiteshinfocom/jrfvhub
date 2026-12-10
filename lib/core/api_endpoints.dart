@@ -13,9 +13,11 @@ class ApiEndpoints {
 
   static const String login = '/login';
 
-  static const String logout = '/logout';
+  static const String refresh = '/auth/refresh';
 
-   static const String changePassword = '/change-password';
+  static const String logout = '/auth/logout';
+
+  static const String changePassword = '/change-password';
 
   // ==========================================================
   // DASHBOARD

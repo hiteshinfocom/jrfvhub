@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-
+import 'package:package_info_plus/package_info_plus.dart';
 import '../../services/auth_service.dart';
 import '../../screens/settings/settings_screen.dart';
 import '../../screens/dashboard/notification_screen.dart';
@@ -395,71 +395,91 @@ class SideProfileDrawer extends StatelessWidget {
   }
 
   Widget _buildFooter(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 15),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Color(0xFFE5EAF1))),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.cloud_done_rounded,
-                  color: Color(0xFF16A36A), size: 17),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Connected to JRFPL Server',
-                  style: TextStyle(
-                    color: _ink,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
+  return Container(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 15),
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      border: Border(top: BorderSide(color: Color(0xFFE5EAF1))),
+    ),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.cloud_done_rounded,
+              color: Color(0xFF16A36A),
+              size: 17,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Connected to JRFPL Server',
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF16A36A),
-                  shape: BoxShape.circle,
+            ),
+            Container(
+              width: 7,
+              height: 7,
+              decoration: const BoxDecoration(
+                color: Color(0xFF16A36A),
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: FutureBuilder<PackageInfo>(
+                future: PackageInfo.fromPlatform(),
+                builder: (context, snapshot) {
+                  if (!snapshot.hasData) {
+                    return const SizedBox.shrink();
+                  }
+
+                  final info = snapshot.data!;
+
+                  return Text(
+                    'Version ${info.version} (Build ${info.buildNumber})',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: _muted,
+                    ),
+                  );
+                },
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => _showLogoutDialog(context),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFDC3545),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 7,
+                ),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.logout_rounded, size: 16),
+              label: const Text(
+                'Logout',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Version 2.1.0',
-                  style: TextStyle(color: _muted, fontSize: 10),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () => _showLogoutDialog(context),
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFFDC3545),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 7,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.logout_rounded, size: 16),
-                label: const Text(
-                  'Logout',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
 
   void _navigate(BuildContext context, Widget page) {
     Navigator.pop(context);

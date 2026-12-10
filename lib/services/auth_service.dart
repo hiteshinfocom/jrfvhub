@@ -25,16 +25,13 @@ class AuthService {
       final serviceEnabled =
           await Geolocator.isLocationServiceEnabled();
 
-      if (!serviceEnabled) {
-        return {};
-      }
+      if (!serviceEnabled) return {};
 
       LocationPermission permission =
           await Geolocator.checkPermission();
 
       if (permission == LocationPermission.denied) {
-        permission =
-            await Geolocator.requestPermission();
+        permission = await Geolocator.requestPermission();
       }
 
       if (permission == LocationPermission.denied ||
@@ -42,22 +39,19 @@ class AuthService {
         return {};
       }
 
-      final position =
-          await Geolocator.getCurrentPosition(
+      final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
         ),
       );
 
-      final placemarks =
-          await placemarkFromCoordinates(
+      final placemarks = await placemarkFromCoordinates(
         position.latitude,
         position.longitude,
       );
 
-      final place = placemarks.isNotEmpty
-          ? placemarks.first
-          : null;
+      final place =
+          placemarks.isNotEmpty ? placemarks.first : null;
 
       return {
         'latitude': position.latitude.toString(),
@@ -99,28 +93,21 @@ class AuthService {
 
       try {
         if (Platform.isAndroid) {
-          final androidInfo =
-              await deviceInfo.androidInfo;
+          final androidInfo = await deviceInfo.androidInfo;
 
           deviceType = 'Android';
-
           deviceName =
               '${androidInfo.brand} ${androidInfo.model}';
-
-          androidVersion =
-              androidInfo.version.release;
+          androidVersion = androidInfo.version.release;
         }
 
-        final packageInfo =
-            await PackageInfo.fromPlatform();
-
+        final packageInfo = await PackageInfo.fromPlatform();
         appVersion = packageInfo.version;
       } catch (e) {
         debugPrint('DEVICE INFO ERROR: $e');
       }
 
-      final locationData =
-          await getLocationData();
+      final locationData = await getLocationData();
 
       final response = await _api.post(
         ApiEndpoints.login,
@@ -132,34 +119,37 @@ class AuthService {
           'device_name': deviceName,
           'app_version': appVersion,
           'android_version': androidVersion,
-          'latitude':
-              locationData['latitude'] ?? '',
-          'longitude':
-              locationData['longitude'] ?? '',
-          'city':
-              locationData['city'] ?? '',
-          'state':
-              locationData['state'] ?? '',
-          'country':
-              locationData['country'] ?? '',
+          'latitude': locationData['latitude'] ?? '',
+          'longitude': locationData['longitude'] ?? '',
+          'city': locationData['city'] ?? '',
+          'state': locationData['state'] ?? '',
+          'country': locationData['country'] ?? '',
         },
       );
 
       final result = response.data;
 
-      debugPrint('================ LOGIN RESULT ================');
-      debugPrint(result.toString());
-      debugPrint('==============================================');
+      if (result is Map) {
+        final responseMap = Map<String, dynamic>.from(result);
 
-      if (result is Map<String, dynamic>) {
-        if (result['success'] == true &&
-            result['data'] != null) {
-          await _saveLoginData(
-            result['data'],
+        if (responseMap['success'] == true &&
+            responseMap['data'] is Map) {
+          final loginData = Map<String, dynamic>.from(
+            responseMap['data'] as Map,
           );
+
+          final saved = await _saveLoginData(loginData);
+
+          if (!saved) {
+            return {
+              'success': false,
+              'message':
+                  'Login successful, but access/refresh token is missing from server response.',
+            };
+          }
         }
 
-        return result;
+        return responseMap;
       }
 
       return {
@@ -180,104 +170,106 @@ class AuthService {
   // SAVE LOGIN DATA
   // ==========================================================
 
-  static Future<void> _saveLoginData(
-  Map<String, dynamic> data,
-) async {
-  final prefs =
-      await SharedPreferences.getInstance();
+  static Future<bool> _saveLoginData(
+    Map<String, dynamic> data,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
 
-  // New API response:
-  // data contains partycode, partyid, username, etc. directly.
+    final accessToken = data['token']?.toString() ?? '';
+    final refreshToken =
+        data['refresh_token']?.toString() ?? '';
 
-  await prefs.setBool(
-    'logged_in',
-    true,
-  );
+    // Both tokens are required for automatic refresh.
+    if (accessToken.isEmpty || refreshToken.isEmpty) {
+      debugPrint('LOGIN TOKEN MISSING');
+      return false;
+    }
 
-  await prefs.setString(
-    'token',
-    data['token']?.toString() ?? '',
-  );
+    await prefs.setString('token', accessToken);
+    await prefs.setString('refresh_token', refreshToken);
 
-  await prefs.setInt(
-    'login_history_id',
-    _toInt(data['login_history_id']),
-  );
+    await prefs.setBool('logged_in', true);
 
-  await prefs.setInt(
-    'vendorid',
-    _toInt(data['vendorid']),
-  );
+    await prefs.setInt(
+      'login_history_id',
+      _toInt(data['login_history_id']),
+    );
 
-  await prefs.setInt(
-    'partyid',
-    _toInt(data['partyid']),
-  );
+    await prefs.setInt(
+      'vendorid',
+      _toInt(data['vendorid']),
+    );
 
-  await prefs.setString(
-    'partycode',
-    data['partycode']?.toString() ?? '',
-  );
+    await prefs.setInt(
+      'partyid',
+      _toInt(data['partyid']),
+    );
 
-  await prefs.setString(
-    'company_name',
-    data['company_name']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'partycode',
+      data['partycode']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'username',
-    data['username']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'company_name',
+      data['company_name']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'mobileno',
-    data['mobileno']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'username',
+      data['username']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'contact_person',
-    data['contact_person']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'mobileno',
+      data['mobileno']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'email',
-    data['email']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'contact_person',
+      data['contact_person']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'gst_no',
-    data['gst_no']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'email',
+      data['email']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'address',
-    data['address']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'gst_no',
+      data['gst_no']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'pan_no',
-    data['pan_no']?.toString() ?? '',
-  );
+    await prefs.setString(
+      'address',
+      data['address']?.toString() ?? '',
+    );
 
-  await prefs.setString(
-    'last_login',
-    data['last_login']?.toString() ?? '',
-  );
-}
+    await prefs.setString(
+      'pan_no',
+      data['pan_no']?.toString() ?? '',
+    );
+
+    await prefs.setString(
+      'last_login',
+      data['last_login']?.toString() ?? '',
+    );
+
+    debugPrint('LOGIN DATA SAVED');
+    debugPrint('ACCESS TOKEN EXISTS: true');
+    debugPrint('REFRESH TOKEN EXISTS: true');
+
+    return true;
+  }
 
   // ==========================================================
   // INT HELPER
   // ==========================================================
 
   static int _toInt(dynamic value) {
-    if (value is int) {
-      return value;
-    }
+    if (value is int) return value;
 
-    return int.tryParse(
-          value?.toString() ?? '',
-        ) ??
-        0;
+    return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
   // ==========================================================
@@ -285,10 +277,15 @@ class AuthService {
   // ==========================================================
 
   static Future<bool> isLoggedIn() async {
-    final prefs =
-        await SharedPreferences.getInstance();
+    final prefs = await SharedPreferences.getInstance();
 
-    return prefs.getBool('logged_in') ?? false;
+    final loggedIn = prefs.getBool('logged_in') ?? false;
+    final token = prefs.getString('token') ?? '';
+    final refreshToken = prefs.getString('refresh_token') ?? '';
+
+    return loggedIn &&
+        token.isNotEmpty &&
+        refreshToken.isNotEmpty;
   }
 
   // ==========================================================
@@ -296,42 +293,42 @@ class AuthService {
   // ==========================================================
 
   static Future<void> logout() async {
-    final prefs =
-        await SharedPreferences.getInstance();
+    final prefs = await SharedPreferences.getInstance();
 
-    final loginHistoryId =
-        prefs.getInt('login_history_id') ?? 0;
+    final refreshToken =
+        prefs.getString('refresh_token') ?? '';
 
     try {
-      await _api.post(
-        ApiEndpoints.logout,
-        data: {
-          'login_history_id':
-              loginHistoryId,
-        },
-      );
-    } catch (_) {
-      // Logout should continue locally
-      // even if server is unavailable.
+      if (refreshToken.isNotEmpty) {
+        await _api.post(
+          ApiEndpoints.logout,
+          data: {
+            'refresh_token': refreshToken,
+          },
+        );
+
+        debugPrint('SERVER LOGOUT REQUEST COMPLETED');
+      }
+    } catch (e) {
+      // Local logout must continue even if server is unavailable.
+      debugPrint('SERVER LOGOUT ERROR: $e');
     }
 
     await prefs.clear();
+
+    debugPrint('LOCAL LOGOUT COMPLETED');
   }
 
   // ==========================================================
   // GET VENDOR
   // ==========================================================
 
-  static Future<Map<String, dynamic>>
-      getVendor() async {
-    final prefs =
-        await SharedPreferences.getInstance();
+  static Future<Map<String, dynamic>> getVendor() async {
+    final prefs = await SharedPreferences.getInstance();
 
     return {
-      'partycode':
-          prefs.getString('partycode') ?? '',
-      'usertype':
-          prefs.getString('usertype') ?? 'Vendor',
+      'partycode': prefs.getString('partycode') ?? '',
+      'usertype': prefs.getString('usertype') ?? 'Vendor',
     };
   }
 
@@ -339,51 +336,23 @@ class AuthService {
   // GET USER
   // ==========================================================
 
-  static Future<Map<String, dynamic>>
-      getUser() async {
-    final prefs =
-        await SharedPreferences.getInstance();
+  static Future<Map<String, dynamic>> getUser() async {
+    final prefs = await SharedPreferences.getInstance();
 
     return {
-      'vendorid':
-          prefs.getInt('vendorid') ?? 0,
-
-      'partyid':
-          prefs.getInt('partyid') ?? 0,
-
-      'partycode':
-          prefs.getString('partycode') ?? '',
-
-      'company_name':
-          prefs.getString('company_name') ?? '',
-
-      'contact_person':
-          prefs.getString('contact_person') ?? '',
-
-      'address':
-          prefs.getString('address') ?? '',
-
-      'gst_no':
-          prefs.getString('gst_no') ?? '',
-
-      'pan_no':
-          prefs.getString('pan_no') ?? '',
-
-      'username':
-          prefs.getString('username') ?? '',
-
-      'mobileno':
-          prefs.getString('mobileno') ?? '',
-
-      'email':
-          prefs.getString('email') ?? '',
-
-      'last_login':
-          prefs.getString('last_login') ?? '',
-
-      'token':
-          prefs.getString('token') ?? '',
-
+      'vendorid': prefs.getInt('vendorid') ?? 0,
+      'partyid': prefs.getInt('partyid') ?? 0,
+      'partycode': prefs.getString('partycode') ?? '',
+      'company_name': prefs.getString('company_name') ?? '',
+      'contact_person': prefs.getString('contact_person') ?? '',
+      'address': prefs.getString('address') ?? '',
+      'gst_no': prefs.getString('gst_no') ?? '',
+      'pan_no': prefs.getString('pan_no') ?? '',
+      'username': prefs.getString('username') ?? '',
+      'mobileno': prefs.getString('mobileno') ?? '',
+      'email': prefs.getString('email') ?? '',
+      'last_login': prefs.getString('last_login') ?? '',
+      'token': prefs.getString('token') ?? '',
       'login_history_id':
           prefs.getInt('login_history_id') ?? 0,
     };
@@ -393,8 +362,7 @@ class AuthService {
   // CHANGE PASSWORD
   // ==========================================================
 
-  static Future<Map<String, dynamic>>
-      changePassword({
+  static Future<Map<String, dynamic>> changePassword({
     required String oldPassword,
     required String newPassword,
   }) async {
@@ -404,17 +372,14 @@ class AuthService {
       final response = await _api.post(
         ApiEndpoints.changePassword,
         data: {
-          'partycode':
-              user['partycode'] ?? '',
-          'old_password':
-              oldPassword,
-          'new_password':
-              newPassword,
+          'partycode': user['partycode'] ?? '',
+          'old_password': oldPassword,
+          'new_password': newPassword,
         },
       );
 
-      if (response.data is Map<String, dynamic>) {
-        return response.data;
+      if (response.data is Map) {
+        return Map<String, dynamic>.from(response.data);
       }
 
       return {
@@ -434,9 +399,7 @@ class AuthService {
   // ==========================================================
 
   static Future<String> getToken() async {
-    final prefs =
-        await SharedPreferences.getInstance();
-
+    final prefs = await SharedPreferences.getInstance();
     return prefs.getString('token') ?? '';
   }
 
@@ -445,9 +408,7 @@ class AuthService {
   // ==========================================================
 
   static Future<String> getUsername() async {
-    final prefs =
-        await SharedPreferences.getInstance();
-
+    final prefs = await SharedPreferences.getInstance();
     return prefs.getString('username') ?? '';
   }
 
@@ -456,9 +417,7 @@ class AuthService {
   // ==========================================================
 
   static Future<int> getVendorId() async {
-    final prefs =
-        await SharedPreferences.getInstance();
-
+    final prefs = await SharedPreferences.getInstance();
     return prefs.getInt('vendorid') ?? 0;
   }
 }

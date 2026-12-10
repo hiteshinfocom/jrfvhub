@@ -57,9 +57,9 @@ class _PurchaseOrderScreenState
   String selectedStatus = "All";
   @override
   void initState() {
-
     super.initState();
 
+    selectedStatus = widget.status ?? "All";
     loadVendorData();
   }
 
@@ -87,55 +87,63 @@ class _PurchaseOrderScreenState
   // ================= FETCH DATA =================
 
   Future<void> fetchPurchaseData() async {
+  if (!mounted) return;
 
   setState(() {
     isLoading = true;
   });
 
-  final data =
-      await PurchaseOrderService.getPurchaseOrders(
-    vendorCode,
-  );
+  try {
+    final data = await PurchaseOrderService.getPurchaseOrders(
+      vendorCode,
+    );
 
-  searchController.clear();
+    if (!mounted) return;
 
-  selectedStatus = widget.status ?? "All";
+    assignedCount = 0;
+    acceptedCount = 0;
+    processCount = 0;
+    completedCount = 0;
 
+    for (final item in data) {
+      switch ((item["status"] ?? "").toString().toLowerCase().trim()) {
+        case "assigned":
+          assignedCount++;
+          break;
 
-  assignedCount = 0;
-  acceptedCount = 0;
-  processCount = 0;
-  completedCount = 0;
+        case "accepted":
+          acceptedCount++;
+          break;
 
-for (final item in data) {
-  switch (item["status"].toString().toLowerCase()) {
-    case "assigned":
-      assignedCount++;
-      break;
+        case "in process":
+        case "partially completed":
+          processCount++;
+          break;
 
-    case "accepted":
-      acceptedCount++;
-      break;
+        case "completed":
+          completedCount++;
+          break;
+      }
+    }
 
-    case "in process":
-    case "partially completed":
-      processCount++;
-      break;
+    setState(() {
+      poList = data;
+      isLoading = false;
+    });
 
-    case "completed":
-      completedCount++;
-      break;
+    // Current search and selected status remain unchanged.
+    applyFilters();
+
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      isLoading = false;
+    });
+
+    Get.snackbar("Error", e.toString());
   }
 }
-
-setState(() {
-  poList = data;
-  filteredList = data;
-  isLoading = false;
-});
-
-applyFilters();
-  }
 
   Future<void> openDrawingPdf({
   required String pdfUrl,
@@ -963,10 +971,10 @@ applyFilters();
     }).toList();
   }
 
+  if (!mounted) return;
+
   setState(() {
-
     filteredList = data;
-
   });
 
 }

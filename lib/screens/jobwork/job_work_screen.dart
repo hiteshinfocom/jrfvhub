@@ -81,8 +81,9 @@ class _JobWorkScreenState
   String selectedStatus = "All";
   @override
   void initState() {
-
     super.initState();
+
+    selectedStatus = widget.status ?? "All";
 
     loadVendorData();
   }
@@ -111,55 +112,65 @@ class _JobWorkScreenState
   // ================= FETCH DATA =================
 
   Future<void> fetchJobWorkData() async {
+  if (!mounted) return;
 
   setState(() {
     isLoading = true;
   });
 
-  final data =
-      await JobWorkService.getJobWorkList(
-    vendorCode,
-  );
+  try {
+    final data = await JobWorkService.getJobWorkList(vendorCode);
 
-  searchController.clear();
+    if (!mounted) return;
 
-  selectedStatus = widget.status ?? "All";
+    assignedCount = 0;
+    acceptedCount = 0;
+    processCount = 0;
+    completedCount = 0;
 
+    for (final item in data) {
+      switch (item["status"].toString().toLowerCase().trim()) {
+        case "assigned":
+          assignedCount++;
+          break;
 
-  assignedCount = 0;
-acceptedCount = 0;
-processCount = 0;
-completedCount = 0;
+        case "accepted":
+          acceptedCount++;
+          break;
 
-for (final item in data) {
-  switch (item["status"].toString().toLowerCase()) {
-    case "assigned":
-      assignedCount++;
-      break;
+        case "in process":
+        case "partially completed":
+          processCount++;
+          break;
 
-    case "accepted":
-      acceptedCount++;
-      break;
+        case "completed":
+          completedCount++;
+          break;
+      }
+    }
 
-    case "in process":
-    case "partially completed":
-      processCount++;
-      break;
+    setState(() {
+      jobWorkList = data;
+      isLoading = false;
+    });
 
-    case "completed":
-      completedCount++;
-      break;
+    // Do not reset selectedStatus here.
+    applyFilters();
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      isLoading = false;
+    });
+
+    Get.snackbar(
+      "Error",
+      "Unable to load Job Work: $e",
+      backgroundColor: Colors.red,
+      colorText: Colors.white,
+    );
   }
 }
-
-setState(() {
-  jobWorkList = data;
-  filteredList = data;
-  isLoading = false;
-});
-
-applyFilters();
-  }
 
 
 Future<void> openDrawingPdf({
@@ -1044,89 +1055,50 @@ Future<void> openDrawingPdf({
   }
 
   void applyFilters() {
-
   List<dynamic> data = List.from(jobWorkList);
 
-  // Search
+  // SEARCH FILTER
+  final search = searchController.text.trim().toLowerCase();
 
-  if(searchController.text.isNotEmpty){
+  if (search.isNotEmpty) {
+    data = data.where((item) {
+      final jobNo = item["jobwork_no"]?.toString().toLowerCase() ?? "";
+      final itemName = item["item_name"]?.toString().toLowerCase() ?? "";
+      final drawingNo = item["drawing_no"]?.toString().toLowerCase() ?? "";
 
-    final search =
-        searchController.text
-        .toLowerCase();
-
-    data = data.where((item){
-
-      return item["jobwork_no"]
-          .toString()
-          .toLowerCase()
-          .contains(search)
-
-      ||
-
-      item["item_name"]
-          .toString()
-          .toLowerCase()
-          .contains(search)
-
-      ||
-
-      item["drawing_no"]
-          .toString()
-          .toLowerCase()
-          .contains(search);
-
+      return jobNo.contains(search) ||
+          itemName.contains(search) ||
+          drawingNo.contains(search);
     }).toList();
   }
 
-  // Status
+  // STATUS FILTER
+  if (selectedStatus.toLowerCase() != "all") {
+    data = data.where((item) {
+      final status = item["status"]?.toString().trim().toLowerCase() ?? "";
 
-  if(selectedStatus != "All"){
-
-    data = data.where((item){
-
-      return item["status"]
-          .toString()
-          .trim()
-          .toLowerCase()
-
-      ==
-
-      selectedStatus
-          .trim()
-          .toLowerCase();
-
+      return status == selectedStatus.trim().toLowerCase();
     }).toList();
   }
 
-  // Today
-
-  if(widget.todayOnly){
-
-    final today =
-        DateTime.now();
+  // TODAY FILTER
+  if (widget.todayOnly) {
+    final now = DateTime.now();
 
     final todayDate =
+        "${now.day.toString().padLeft(2, '0')}-${_month(now.month)}-${now.year}";
 
-        "${today.day.toString().padLeft(2,'0')}-"
-        "${_month(today.month)}-"
-        "${today.year}";
-
-    data = data.where((item){
-
-      return item["issue_date"]
-          .toString()
-          .startsWith(todayDate);
-
+    data = data.where((item) {
+      final issueDate = item["issue_date"]?.toString() ?? "";
+      return issueDate.startsWith(todayDate);
     }).toList();
   }
 
+  if (!mounted) return;
+
   setState(() {
-
     filteredList = data;
-
   });
-
 }
 
 String _month(int month){
